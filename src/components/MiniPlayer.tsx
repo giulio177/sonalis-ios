@@ -1,12 +1,14 @@
 import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { tap } from '@/lib/haptics';
 import { usePlayer, useCurrentItem } from '@/lib/player';
 import { colors, useAccent } from '@/lib/theme';
 import { Cover } from './Cover';
 import { SwipeArea } from './SwipeArea';
+import { useTrackSwipe } from './useTrackSwipe';
 import { IconButton } from './ui';
 
 /**
@@ -23,29 +25,12 @@ export function MiniPlayer() {
   const progress = usePlayer((s) => (s.duration > 0 ? Math.min(1, s.position / s.duration) : 0));
   const remote = usePlayer((s) => s.remote);
   const { accent } = useAccent();
-  const [x] = useState(() => new Animated.Value(0));
-
-  // Swipe left for the next song, right for the previous one (the strip follows the finger).
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => x.setValue(g.dx * 0.6),
-        onPanResponderRelease: (_, g) => {
-          const { queue, index, repeat } = usePlayer.getState();
-          if ((g.dx < -50 || g.vx < -0.5) && (index < queue.length - 1 || repeat === 'all')) usePlayer.getState().next();
-          else if ((g.dx > 50 || g.vx > 0.5) && index > 0) usePlayer.getState().skipTo(index - 1);
-          Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 6 }).start();
-        },
-        onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: true }).start(),
-      }),
-    [x],
-  );
+  const [stripWidth, setStripWidth] = useState(360);
+  // Swipe left for the next song, right for the previous one: the strip follows the finger and slides through.
+  const { x, handlers } = useTrackSwipe({ width: stripWidth, threshold: 50, follow: 0.8 });
 
   return (
-    <SwipeArea style={styles.wrap} {...responder.panHandlers}>
+    <SwipeArea style={styles.wrap} onLayout={(e) => setStripWidth(Math.round(e.nativeEvent.layout.width))} {...handlers}>
       <Pressable testID="mini-player" style={styles.wrap} onPress={() => item && router.push('/player')} accessibilityRole="button">
         <Animated.View style={[styles.slide, { transform: [{ translateX: x }] }]}>
           <Cover path={item?.cover} local={item?.coverLocal} fallback={item?.coverFallback} size={inline ? 30 : 36} />
@@ -66,10 +51,22 @@ export function MiniPlayer() {
             <IconButton
               icon={playing ? 'pause' : 'play'}
               label={playing ? 'Pause' : 'Play'}
-              onPress={() => usePlayer.getState().toggle()}
+              onPress={() => {
+                tap();
+                usePlayer.getState().toggle();
+              }}
             />
           )}
-          {inline ? null : <IconButton icon="play-forward" label="Next" onPress={() => usePlayer.getState().next()} />}
+          {inline ? null : (
+            <IconButton
+              icon="play-forward"
+              label="Next"
+              onPress={() => {
+                tap();
+                usePlayer.getState().next();
+              }}
+            />
+          )}
         </Animated.View>
         <View style={[styles.progress, inline && styles.progressInline, { width: `${progress * 100}%`, backgroundColor: accent }]} />
       </Pressable>

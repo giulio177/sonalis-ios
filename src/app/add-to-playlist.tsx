@@ -13,6 +13,7 @@ import { usePlaylists } from '@/lib/playlists';
 import { colors, useAccent, withAlpha } from '@/lib/theme';
 import type { Playlist } from '@/lib/types';
 import { useApi } from '@/lib/useApi';
+import { success } from '@/lib/haptics';
 
 /** "Add to playlist" sheet: New Playlist first, then the account's own playlists (like Apple Music). */
 export default function AddToPlaylist() {
@@ -53,6 +54,7 @@ export default function AddToPlaylist() {
         : '';
 
   const done = (outcome: 'added' | 'queued', name: string) => {
+    success();
     toast(outcome === 'queued' ? t('playlistPicker.queued', { name }) : t('playlistPicker.added', { name }));
     router.back();
   };

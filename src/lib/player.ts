@@ -173,6 +173,19 @@ function cacheWhenSteady(index: number, time: number, playing: boolean, bufferin
   cacheTrack(item.library);
 }
 
+/** Seconds before the end at which the next streamed song is saved, so it starts at once even on a weak connection. */
+const PREFETCH_BEFORE = 30;
+let prefetched: string | null = null;
+
+/** Called on every status update: near the end of a song, saves the next one (it then plays from disk). */
+function prefetchNext(time: number, duration: number, buffering: boolean) {
+  if (buffering || !duration || duration - time > PREFETCH_BEFORE) return;
+  const next = usePlayer.getState().queue[crossfade.nextIndex()];
+  if (!next || next.kind !== 'library' || !next.library || onDisk.has(next.key) || prefetched === next.key) return;
+  prefetched = next.key;
+  cacheTrack(next.library);
+}
+
 setCacheInUse(() => new Set(usePlayer.getState().queue.map((item) => item.id)));
 
 // A copy is ready: queued entries of that song play it from disk; the current one switches at its next seek.
@@ -230,6 +243,7 @@ function getPlaylist() {
       }
       tracker.tick(status.currentTime, status.playing);
       cacheWhenSteady(status.currentIndex, status.currentTime, status.playing, status.isBuffering);
+      prefetchNext(status.currentTime, songDuration(status.currentIndex, status.duration), status.isBuffering);
       const swap = seekAfterSwap;
       // Updates queued before the swap still describe the old (loaded) item: wait for the new one to load.
       if (swap && !status.isLoaded) swap.reloaded = true;
@@ -509,8 +523,9 @@ const ARTWORK_RETRY_MS = 2 * 60 * 1000;
 
 /**
  * The lock screen loads artwork without auth headers, so server covers are cached to disk first.
+ * Also used for the full player's background color (a file on disk, or a remote URL for previews).
  */
-async function artworkFor(item: QueueItem): Promise<string | undefined> {
+export async function artworkFor(item: QueueItem): Promise<string | undefined> {
   if (item.coverLocal) return item.coverLocal;
   if (!item.cover || Date.now() - (noArtwork.get(item.id) ?? 0) < ARTWORK_RETRY_MS) return undefined;
   if (item.kind === 'preview') return item.cover;

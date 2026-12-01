@@ -52,3 +52,8 @@ type ShortcutsNative = {
 
 /** App Intents bridge (Siri, Shortcuts, Control Center, Spotlight); null in builds made before it existed. */
 export const ShortcutsNative = requireOptionalNativeModule<ShortcutsNative>('Shortcuts');
+
+type ArtworkColorNative = { dominantColor: (uri: string) => Promise<string | null> };
+
+/** Dominant color of an artwork file (`#rrggbb`); null in builds made before it existed. */
+export const ArtworkColor = requireOptionalNativeModule<ArtworkColorNative>('ArtworkColor');

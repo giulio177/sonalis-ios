@@ -13,16 +13,20 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Cover } from '@/components/Cover';
 import { Menu } from '@/components/Menu';
 import { SwipeArea } from '@/components/SwipeArea';
 import { trackMenuItems } from '@/components/TrackRow';
+import { useTrackSwipe } from '@/components/useTrackSwipe';
 import { Symbol } from '@/components/Symbol';
 import { Backdrop } from '@/components/ui';
+import { useArtworkColor } from '@/lib/artworkColor';
 import { useAuth } from '@/lib/auth';
 import { useBeta } from '@/lib/beta';
 import { formatTime } from '@/lib/format';
+import { tap } from '@/lib/haptics';
 import { parseLrc, useLyrics, type LyricLine } from '@/lib/lyrics';
 import { useOffline } from '@/lib/offline';
 import { playHere, useConnect } from '@/lib/connect';
@@ -37,6 +41,8 @@ export default function Player() {
   const item = useCurrentItem();
   const { accent } = useAccent();
   const [panel, setPanel] = useState<Panel>('cover');
+  // The artwork's own color tints the background (the accent until it is read).
+  const tint = useArtworkColor(item) ?? accent;
 
   useEffect(() => {
     if (!item) router.back();
@@ -47,7 +53,9 @@ export default function Player() {
   return (
     <View style={{ flex: 1 }}>
       <Backdrop />
-      <LinearGradient colors={[withAlpha(accent, 0.28), 'transparent']} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      <Reanimated.View key={tint} entering={FadeIn.duration(450)} exiting={FadeOut.duration(450)} style={StyleSheet.absoluteFill} pointerEvents="none">
+        <LinearGradient colors={[withAlpha(tint, 0.5), withAlpha(tint, 0.16), 'transparent']} locations={[0, 0.45, 0.85]} style={StyleSheet.absoluteFill} />
+      </Reanimated.View>
       <SafeAreaView style={styles.safe} edges={['bottom']}>
         <View style={styles.grabber} />
         {panel === 'cover' ? (
@@ -81,48 +89,15 @@ function CoverPanel({ item }: { item: QueueItem }) {
   const { width } = useWindowDimensions();
   const playing = usePlayer((s) => s.playing);
   const size = width - 56;
-  const [x] = useState(() => new Animated.Value(0));
+  const { x, handlers } = useTrackSwipe({ width, threshold: 80 });
   const [scale] = useState(() => new Animated.Value(playing ? 1 : 0.86));
 
   useEffect(() => {
     Animated.spring(scale, { toValue: playing ? 1 : 0.86, useNativeDriver: true, bounciness: 6 }).start();
   }, [playing, scale]);
 
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        // Horizontal drags only, so the vertical drag still closes the sheet.
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-        // Once horizontal, keep the swipe even if the finger drifts up or down.
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => x.setValue(g.dx),
-        onPanResponderRelease: (_, g) => {
-          const { queue, index, repeat } = usePlayer.getState();
-          const hasNext = index < queue.length - 1 || repeat === 'all';
-          const hasPrevious = index > 0;
-          const goNext = (g.dx < -80 || g.vx < -0.6) && hasNext;
-          const goPrevious = (g.dx > 80 || g.vx > 0.6) && hasPrevious;
-          if (!goNext && !goPrevious) {
-            Animated.spring(x, { toValue: 0, useNativeDriver: true }).start();
-            return;
-          }
-          const out = goNext ? -width : width;
-          Animated.timing(x, { toValue: out, duration: 160, useNativeDriver: true }).start(() => {
-            if (goNext) usePlayer.getState().next();
-            else usePlayer.getState().skipTo(index - 1);
-            // The new artwork slides in from the other side.
-            x.setValue(-out);
-            Animated.spring(x, { toValue: 0, useNativeDriver: true, bounciness: 4 }).start();
-          });
-        },
-        onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: true }).start(),
-      }),
-    [width, x],
-  );
-
   return (
-    <SwipeArea style={styles.coverWrap} {...responder.panHandlers}>
+    <SwipeArea style={styles.coverWrap} {...handlers}>
       <Animated.View style={{ transform: [{ translateX: x }, { scale }] }}>
         <Cover path={item.cover} local={item.coverLocal} fallback={item.coverFallback} size={size} shadow />
       </Animated.View>
@@ -370,14 +345,20 @@ function QueuePanel() {
           fallback="shuffle"
           active={shuffle}
           label={t('player.shuffle')}
-          onPress={() => usePlayer.getState().toggleShuffle()}
+          onPress={() => {
+          tap();
+          usePlayer.getState().toggleShuffle();
+        }}
         />
         <Pill
           symbol={repeat === 'single' ? 'repeat.1' : 'repeat'}
           fallback="repeat"
           active={repeat !== 'none'}
           label={t('player.repeat')}
-          onPress={() => usePlayer.getState().cycleRepeat()}
+          onPress={() => {
+          tap();
+          usePlayer.getState().cycleRepeat();
+        }}
         />
       </View>
       <FlatList
@@ -534,11 +515,17 @@ function Controls() {
   const buffering = usePlayer((s) => s.buffering);
   return (
     <View style={styles.controls}>
-      <Pressable onPress={() => usePlayer.getState().previous()} hitSlop={14} accessibilityLabel={t('player.previous')} style={pressedStyle}>
+      <Pressable onPress={() => {
+          tap();
+          usePlayer.getState().previous();
+        }} hitSlop={14} accessibilityLabel={t('player.previous')} style={pressedStyle}>
         <Symbol name="backward.fill" fallback="play-back" size={36} color={colors.text} />
       </Pressable>
       <Pressable
-        onPress={() => usePlayer.getState().toggle()}
+        onPress={() => {
+          tap();
+          usePlayer.getState().toggle();
+        }}
         hitSlop={14}
         accessibilityLabel={playing ? t('player.pause') : t('player.play')}
         style={({ pressed }) => [styles.playButton, { opacity: pressed ? 0.5 : 1 }]}
@@ -549,7 +536,10 @@ function Controls() {
           <Symbol name={playing ? 'pause.fill' : 'play.fill'} fallback={playing ? 'pause' : 'play'} size={46} color={colors.text} />
         )}
       </Pressable>
-      <Pressable onPress={() => usePlayer.getState().next()} hitSlop={14} accessibilityLabel={t('player.next')} style={pressedStyle}>
+      <Pressable onPress={() => {
+          tap();
+          usePlayer.getState().next();
+        }} hitSlop={14} accessibilityLabel={t('player.next')} style={pressedStyle}>
         <Symbol name="forward.fill" fallback="play-forward" size={36} color={colors.text} />
       </Pressable>
     </View>

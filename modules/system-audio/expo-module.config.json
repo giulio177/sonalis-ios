@@ -10,7 +10,8 @@
       "MenuButtonModule",
       "ContextMenuModule",
       "SwipeLockModule",
-      "ShortcutsModule"
+      "ShortcutsModule",
+      "ArtworkColorModule"
     ]
   }
 }
