@@ -32,9 +32,10 @@ iPhone client for [Sonalis](https://github.com/giulio177/sonalis), the self-host
 - **Files app access**: downloads are stored as `<Artist>/<Album>/<NN> <Title>` in the app's Documents folder, visible in the iOS Files app.
 - **Offline-first launch**: opens directly into your library, falls back to downloaded songs when the server is unreachable, and supports a downloads-only mode without signing in.
 - **Full playback controls**: background audio, lock screen and Control Center controls, editable queue, shuffle, repeat (all or one), and crossfade (1 to 12 seconds).
-- **Volume stabilizer**: plays every song at a similar loudness using Jellyfin's audio normalization data (Settings > Playback). Needs Sonalis server 0.3.0 or later.
+- **Volume stabilizer**: plays every song at a similar loudness using Jellyfin's audio normalization data (Settings > This iPhone > Playback). Needs Sonalis server 0.3.0 or later.
 - **Synced lyrics**: follow along with instrumental break indicators; lyrics are saved offline with every download.
-- **Lyrics editor (beta)**: retime synced lyrics from the player, line by line or for the whole song; turn it on in Settings > Beta (needs lyrics permission on the server).
+- **Lyrics editor**: from the player's menu, search LRCLIB for lyrics and pick one, paste your own, add or delete lines, time them with the big Timing button, or delete wrong lyrics (needs lyrics permission on the server).
+- **Sleep timer**: in the player's menu, pause after 15 to 60 minutes or at the end of the song, with a short fade out.
 - **Mini player gestures**: swipe left or right on the mini player to skip tracks.
 
 ### Synced with the web app
@@ -47,7 +48,7 @@ iPhone client for [Sonalis](https://github.com/giulio177/sonalis), the self-host
 
 - **Native tab bar** with the mini player as its bottom accessory (iOS 26 and later).
 - **System actions**: Siri phrases, Shortcuts actions, Control Center buttons, Action button support, and Spotlight results for playlists and albums (iOS 26 and later).
-- **Signature countdown**: **Settings > Signature** shows the days left before your 7-day sideloading signature expires.
+- **Signature countdown**: **Settings > This iPhone > Signature** shows the days left before your 7-day sideloading signature expires.
 - **Languages**: English and Italian.
 
 Every setting of the app and the web app, with what it does and why it exists, is explained in the [settings guide](https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md).
@@ -75,13 +76,13 @@ Every setting of the app and the web app, with what it does and why it exists, i
    - Alternatively, download `Sonalis.ipa` from the [latest release](https://github.com/giulio177/sonalis-ios/releases/latest) and open it in SideStore or AltStore.
 4. Open Sonalis and enter your server address (for example `192.168.1.10:8000`; an `http://` address without a port tries `:8000` automatically).
 
-With a free Apple ID, sideloaded apps expire after 7 days. SideStore and AltStore refresh them in the background, and **Settings > Signature** shows the days remaining.
+With a free Apple ID, sideloaded apps expire after 7 days. SideStore and AltStore refresh them in the background, and **Settings > This iPhone > Signature** shows the days remaining.
 
 ## Network
 
 - The app connects over plain HTTP on your local network; iOS prompts for **Local Network** access on first use.
 - Outside the home network, use a VPN (Tailscale, WireGuard) or put the server behind HTTPS.
-- In **Settings > Server** you can add more addresses of the same server (home network, VPN, domain) without losing your session. Home network addresses are used when they answer, so a stuck VPN at home does not stop playback; the app checks again when the network changes.
+- In **Settings > This iPhone > Server** you can add more addresses of the same server (home network, VPN, domain) without losing your session. Home network addresses are used when they answer, so a stuck VPN at home does not stop playback; the app checks again when the network changes.
 - Downloaded songs play without any network connection.
 
 ## Free Apple ID limits

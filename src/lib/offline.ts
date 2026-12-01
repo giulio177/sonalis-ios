@@ -264,7 +264,8 @@ type OfflineState = {
   /** Forgets the failed downloads. */
   clearFailed: () => void;
   /** Stores edited synced lyrics with a downloaded song. */
-  updateLyrics: (id: string, synced: string) => void;
+  /** Lyrics edited or deleted in the lyrics editor (synced or plain; both null when deleted). */
+  updateLyrics: (id: string, synced: string | null, plain: string | null) => void;
   download: (tracks: LibraryTrack[]) => void;
   remove: (id: string) => void;
   removeAll: () => void;
@@ -401,11 +402,11 @@ export const useOffline = create<OfflineState>((set, get) => ({
     get().download(Object.keys(active).filter((id) => active[id] === 'error' && pending[id]).map((id) => pending[id]));
   },
 
-  updateLyrics: (id, synced) => {
+  updateLyrics: (id, synced, plain) => {
     const track = get().tracks[id];
     if (!track) return;
-    database().runSync('UPDATE tracks SET lyrics_synced = ? WHERE id = ?', synced, id);
-    set((s) => ({ tracks: { ...s.tracks, [id]: { ...track, lyrics_synced: synced } } }));
+    database().runSync('UPDATE tracks SET lyrics_synced = ?, lyrics_plain = ? WHERE id = ?', synced, plain, id);
+    set((s) => ({ tracks: { ...s.tracks, [id]: { ...track, lyrics_synced: synced, lyrics_plain: plain } } }));
   },
 
   clearFailed: () =>

@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +12,6 @@ import { toast } from '@/components/Toast';
 import { AccentButton, Backdrop, Glass } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useBeta } from '@/lib/beta';
 import { useLoudness } from '@/lib/loudness';
 import { formatBytes } from '@/lib/format';
 import { savedLanguage, setLanguage, type LanguageChoice } from '@/lib/language';
@@ -42,23 +42,35 @@ type CbrStatus = { enabled: boolean; running: boolean; pending: number; converte
 /** Every setting explained (why it exists, what it does), in the server repository. */
 const SETTINGS_GUIDE_URL = 'https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md';
 
+export type SettingsPageId = 'device' | 'preferences' | 'server' | 'library';
+
+/** Pages under the Settings home, in order, with who sees them. */
+export const SETTINGS_PAGES: { id: SettingsPageId; title: string; icon: React.ComponentProps<typeof Symbol>['name']; fallback: React.ComponentProps<typeof Symbol>['fallback']; admin?: boolean }[] = [
+  { id: 'device', title: 'settings.pageDevice', icon: 'iphone', fallback: 'phone-portrait-outline' },
+  { id: 'preferences', title: 'settings.pagePreferences', icon: 'paintbrush', fallback: 'color-palette-outline' },
+  { id: 'server', title: 'settings.pageServer', icon: 'server.rack', fallback: 'server-outline', admin: true },
+  { id: 'library', title: 'settings.pageLibrary', icon: 'music.note.list', fallback: 'library-outline', admin: true },
+];
+
 /**
- * Settings, shared with the web app: every change is saved on the server (accent color, crossfade, language,
- * and for administrators the Jellyfin connection, music folder, and artist aliases), so both clients follow it.
- * Only the server address and the downloads belong to this iPhone.
+ * Settings home: the account, one row per page (This iPhone, Preferences, and for administrators Server and
+ * Library), help, and sign out. Server-side settings are the same as in the web app (shared endpoints); only
+ * This iPhone (server addresses, playback, downloads, updates, signature) belongs to the iPhone.
  */
-export default function Settings() {
+export function SettingsHome() {
   const { t } = useTranslation();
+  const { accent } = useAccent();
   const user = useAuth((s) => s.user);
   const unreachable = useAuth((s) => s.unreachable);
   const signedIn = !!user && !user.is_guest;
   const role = user?.is_guest ? t('settings.guest') : user?.is_admin ? t('settings.admin') : t('settings.user');
+  const pages = SETTINGS_PAGES.filter((page) => !page.admin || (user?.is_admin && !unreachable));
 
   return (
     <View style={{ flex: 1 }}>
       <Backdrop />
       <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        <ScrollView contentContainerStyle={styles.scroll}>
           <Text style={styles.title}>{t('tabs.settings')}</Text>
           {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
 
@@ -72,14 +84,22 @@ export default function Settings() {
             </View>
           </Glass>
 
-          <ServerSection />
-          <PreferencesSection />
-          <PlaybackSection />
-          {user?.is_admin && !unreachable ? <AdminSections /> : null}
-          <DownloadsSection />
-          <SigningSection />
-          <UpdatesSection />
-          <BetaSection />
+          <Glass style={[styles.card, { marginTop: 22 }]}>
+            {pages.map((page, i) => (
+              <Pressable
+                key={page.id}
+                onPress={() => router.push(`/settings/${page.id}`)}
+                style={({ pressed }) => [styles.row, i < pages.length - 1 && styles.rowBorder, pressed && styles.pressed]}
+              >
+                <View style={[styles.navIcon, { backgroundColor: accent }]}>
+                  <Symbol name={page.icon} fallback={page.fallback} size={15} color="#fff" />
+                </View>
+                <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t(page.title)}</Text>
+                <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+              </Pressable>
+            ))}
+          </Glass>
+
           <Section title={t('settings.help')}>
             <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
           </Section>
@@ -97,6 +117,36 @@ export default function Settings() {
           <BuildInfo />
         </ScrollView>
       </SafeAreaView>
+    </View>
+  );
+}
+
+/** One settings page (pushed from the home, with the native back button). */
+export function SettingsPage({ page }: { page: SettingsPageId }) {
+  const { t } = useTranslation();
+  const isAdmin = useAuth((s) => !!s.user?.is_admin);
+  const unreachable = useAuth((s) => s.unreachable);
+  return (
+    <View style={{ flex: 1 }}>
+      <Backdrop />
+      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.pageScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+        {unreachable && (page === 'server' || page === 'library') ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
+        {page === 'device' ? (
+          <>
+            <ServerSection />
+            <PlaybackSection />
+            <DownloadsSection />
+            <UpdatesSection />
+            <SigningSection />
+          </>
+        ) : page === 'preferences' ? (
+          <PreferencesSection />
+        ) : page === 'server' && isAdmin && !unreachable ? (
+          <ServerAdmin />
+        ) : page === 'library' && isAdmin && !unreachable ? (
+          <LibraryAdmin />
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
@@ -330,7 +380,6 @@ function PreferencesSection() {
 
   const currentAccent = prefs?.accent_color || prefs?.default_accent_color || 'pink';
   const seconds = prefs?.crossfade_seconds ?? 0;
-  const showControls = prefs?.show_other_users_controls ?? false;
 
   const languageItems: MenuItem[] = LANGUAGES.map((lang) => ({
     id: lang.id,
@@ -380,7 +429,7 @@ function PreferencesSection() {
               ) : null}
             </View>
           </View>
-          <Row label={t('settings.crossfade')} value={seconds ? t('settings.seconds', { count: seconds }) : t('settings.off')} last={!user?.is_admin}>
+          <Row label={t('settings.crossfade')} value={seconds ? t('settings.seconds', { count: seconds }) : t('settings.off')} last>
             <View style={styles.stepper}>
               {[-1, 1].map((step) => (
                 <Pressable
@@ -397,17 +446,6 @@ function PreferencesSection() {
               ))}
             </View>
           </Row>
-          {user?.is_admin ? (
-            <Row label={t('settings.otherUsers')} last>
-              <Switch
-                value={showControls}
-                trackColor={{ true: accentColor }}
-                onValueChange={(value) => {
-                  save({ show_other_users_controls: value });
-                }}
-              />
-            </Row>
-          ) : null}
         </>
       ) : null}
     </Section>
@@ -416,7 +454,8 @@ function PreferencesSection() {
 
 /* ---------- Server configuration (administrators) ---------- */
 
-function AdminSections() {
+/** Server page (administrators): the Jellyfin connection, permissions, and other users' activity. */
+function ServerAdmin() {
   const { t } = useTranslation();
   const settings = useApi<ServerSettings>('/api/settings');
   const users = useApi<{ users: { id: string; name: string }[] }>('/api/auth/users');
@@ -517,9 +556,37 @@ function AdminSections() {
         <AccentButton label={t('settings.save')} onPress={save} loading={busy === 'save'} disabled={!changed} style={{ flex: 1 }} />
       </View>
       <PermissionsSection value={!!settings.data.lyrics_edit_users} onSaved={settings.refresh} />
-      <LibrarySection value={!!settings.data.cbr_convert} status={settings.data.cbr_status} onSaved={settings.refresh} />
+      <VisibilitySection />
+    </>
+  );
+}
+
+/** Library page (administrators): constant bitrate conversion and artist aliases. */
+function LibraryAdmin() {
+  const settings = useApi<ServerSettings>('/api/settings');
+  return (
+    <>
+      {settings.data ? (
+        <LibrarySection value={!!settings.data.cbr_convert} status={settings.data.cbr_status} onSaved={settings.refresh} />
+      ) : (
+        <View style={{ padding: 18 }}>{settings.loading ? <ActivityIndicator color={colors.textSecondary} /> : null}</View>
+      )}
       <AliasSection />
     </>
+  );
+}
+
+/** Whether administrators see the controls for other users' activity and playlists (their own preference). */
+function VisibilitySection() {
+  const { t } = useTranslation();
+  const { accent } = useAccent();
+  const showControls = usePreferences((s) => s.prefs?.show_other_users_controls ?? false);
+  return (
+    <Section title={t('settings.visibility')} footer={t('settings.otherUsersFooter')}>
+      <Row label={t('settings.otherUsers')} last>
+        <Switch value={showControls} trackColor={{ true: accent }} onValueChange={(value) => usePreferences.getState().change({ show_other_users_controls: value })} />
+      </Row>
+    </Section>
   );
 }
 
@@ -587,21 +654,6 @@ function PlaybackSection() {
     <Section title={t('settings.playback')} footer={t('settings.normalizeFooter')}>
       <Row label={t('settings.normalize')} last>
         <Switch value={enabled} trackColor={{ true: accent }} onValueChange={(on) => useLoudness.getState().setEnabled(on)} />
-      </Row>
-    </Section>
-  );
-}
-
-function BetaSection() {
-  const { t } = useTranslation();
-  const { accent } = useAccent();
-  const canEdit = useAuth((s) => !!s.user?.can_edit_lyrics);
-  const lyricsEditor = useBeta((s) => s.lyricsEditor);
-  if (!canEdit) return null;
-  return (
-    <Section title={t('settings.beta')} footer={t('settings.betaLyricsFooter')}>
-      <Row label={t('settings.betaLyrics')} last>
-        <Switch value={lyricsEditor} trackColor={{ true: accent }} onValueChange={(on) => useBeta.getState().setLyricsEditor(on)} />
       </Row>
     </Section>
   );
@@ -720,7 +772,9 @@ function DownloadsSection() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 80, gap: 6 },
+  pageScroll: { padding: 16, paddingTop: 0, paddingBottom: 80, gap: 6 },
   title: { color: colors.text, fontSize: 34, fontWeight: '800', marginBottom: 10 },
+  navIcon: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
   profileName: { color: colors.text, fontSize: 20, fontWeight: '700' },
   profileRole: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },

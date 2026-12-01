@@ -206,9 +206,18 @@ function songDuration(index: number, native: number) {
   return (item?.kind === 'library' && item.duration > 0 ? item.duration : native) || 0;
 }
 
+/** 1, or less while the sleep timer fades the music out (`sleepTimer.ts`). */
+let sleepFactor = 1;
+
+/** Sets the sleep timer's fade level (0-1) on top of every song's own level. */
+export function setSleepFactor(factor: number) {
+  sleepFactor = Math.max(0, Math.min(1, factor));
+  applyVolume();
+}
+
 /** Player volume of a queue entry: the volume stabilizer's level for library songs, full for previews. */
 function itemVolume(item: QueueItem | undefined) {
-  return item?.kind === 'library' ? volumeFor(item.id, item.library?.normalization_gain) : 1;
+  return (item?.kind === 'library' ? volumeFor(item.id, item.library?.normalization_gain) : 1) * sleepFactor;
 }
 
 /** Sets the queue player to the current song's level (not during a crossfade, which ramps it itself). */

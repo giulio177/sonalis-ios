@@ -1,6 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
@@ -16,7 +17,7 @@ import {
 import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Cover } from '@/components/Cover';
-import { Menu } from '@/components/Menu';
+import { Menu, showActionSheet, type MenuItem } from '@/components/Menu';
 import { SwipeArea } from '@/components/SwipeArea';
 import { trackMenuItems } from '@/components/TrackRow';
 import { useTrackSwipe } from '@/components/useTrackSwipe';
@@ -24,13 +25,13 @@ import { Symbol } from '@/components/Symbol';
 import { Backdrop } from '@/components/ui';
 import { useArtworkColor } from '@/lib/artworkColor';
 import { useAuth } from '@/lib/auth';
-import { useBeta } from '@/lib/beta';
 import { formatTime } from '@/lib/format';
 import { tap } from '@/lib/haptics';
 import { parseLrc, useLyrics, type LyricLine } from '@/lib/lyrics';
 import { useOffline } from '@/lib/offline';
 import { playHere, useConnect } from '@/lib/connect';
 import { usePlayer, useCurrentItem, type QueueItem } from '@/lib/player';
+import { useSleepTimer } from '@/lib/sleepTimer';
 import { colors, useAccent, withAlpha } from '@/lib/theme';
 import { RoutePickerView, ScrubberView, SystemVolumeView } from '../../modules/system-audio';
 
@@ -111,9 +112,12 @@ function TitleRow({ item }: { item: QueueItem }) {
   return (
     <View style={styles.info}>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={styles.title}>
-          {item.title}
-        </Text>
+        <View style={styles.titleLine}>
+          <Text numberOfLines={1} style={[styles.title, { flexShrink: 1 }]}>
+            {item.title}
+          </Text>
+          <SleepBadge />
+        </View>
         <Pressable disabled={!item.artistId} onPress={() => item.artistId && goTo(`/artist/${item.artistId}`)}>
           <Text numberOfLines={1} style={styles.artist}>
             {item.artist}
@@ -126,15 +130,47 @@ function TitleRow({ item }: { item: QueueItem }) {
   );
 }
 
+/** Small moon next to the title while the sleep timer runs (set in the "..." menu). */
+function SleepBadge() {
+  const on = useSleepTimer((s) => s.endsAt !== null);
+  return on ? <Symbol name="moon.fill" fallback="moon" size={14} color={colors.textSecondary} /> : null;
+}
+
+const SLEEP_CHOICES = [15, 30, 45, 60];
+
+/** Sleep timer choices, as an action sheet opened from the "..." menu (the native menu has no submenus). */
+function chooseSleepTimer(t: TFunction) {
+  const { endsAt } = useSleepTimer.getState();
+  const items: MenuItem[] = [
+    ...SLEEP_CHOICES.map((minutes) => ({
+      id: String(minutes),
+      title: t('sleep.minutes', { count: minutes }),
+      run: () => useSleepTimer.getState().set(minutes),
+    })),
+    { id: 'track', title: t('sleep.endOfSong'), run: () => useSleepTimer.getState().set('track') },
+  ];
+  if (endsAt !== null) items.push({ id: 'off', title: t('sleep.off'), destructive: true, run: () => useSleepTimer.getState().set(null) });
+  showActionSheet(items, t('common.cancel'), t('sleep.title'));
+}
+
 function MoreButton({ item }: { item: QueueItem }) {
   const { t } = useTranslation();
+  const sleepEnds = useSleepTimer((s) => s.endsAt);
+  const sleepMinutes = useSleepTimer((s) => s.minutesLeft);
   // Rebuilt on open by the native menu; the download state is read when the item renders.
   const saved = useOffline((s) => !!s.tracks[item.id]);
-  const lyricsEditor = useBeta((s) => s.lyricsEditor);
   const canEditLyrics = useAuth((s) => s.status === 'signedIn' && !s.unreachable && !!s.user?.can_edit_lyrics);
   if (item.kind !== 'library' || !item.library) return null;
   const items = trackMenuItems(item.library, t, { queue: false, navigate: goTo, playlistId: item.playlistId });
-  if (lyricsEditor && canEditLyrics && /^[0-9a-f]{32}$/.test(item.id)) {
+  items.push({
+    id: 'sleep',
+    title:
+      sleepEnds === null ? t('sleep.title') : sleepEnds === 'track' ? t('sleep.activeEndOfSong') : t('sleep.active', { count: sleepMinutes }),
+    systemImage: sleepEnds === null ? 'moon.zzz' : 'moon.zzz.fill',
+    group: 4,
+    run: () => chooseSleepTimer(t),
+  });
+  if (canEditLyrics && /^[0-9a-f]{32}$/.test(item.id)) {
     items.push({
       id: 'editLyrics',
       title: t('lyricsEditor.menu'),
@@ -144,7 +180,7 @@ function MoreButton({ item }: { item: QueueItem }) {
     });
   }
   return (
-    <Menu key={String(saved)} items={items} cancelLabel={t('common.cancel')} title={item.title} accessibilityLabel={t('common.more')} style={styles.more}>
+    <Menu key={`${saved}-${sleepEnds === null ? 'off' : sleepEnds === 'track' ? 'track' : sleepMinutes}`} items={items} cancelLabel={t('common.cancel')} title={item.title} accessibilityLabel={t('common.more')} style={styles.more}>
       <Symbol name="ellipsis" fallback="ellipsis-horizontal" size={18} color={colors.text} />
     </Menu>
   );
@@ -634,6 +670,7 @@ const styles = StyleSheet.create({
   panel: { flex: 1 },
   info: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 },
   title: { color: colors.text, fontSize: 22, fontWeight: '700' },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   artist: { color: colors.textSecondary, fontSize: 19, marginTop: 1 },
   previewTag: { fontSize: 11, fontWeight: '800', borderWidth: 1, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
   more: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.14)' },
