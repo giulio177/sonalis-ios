@@ -7,6 +7,7 @@ import { useAuth } from './auth';
 import { rememberGain, useLoudness, volumeFor } from './loudness';
 import { localAudioUri, localCoverUri, saveArtwork, streamPath, supportDir, useOffline } from './offline';
 import i18n from './i18n';
+import { usePlaylists } from './playlists';
 import { usePreferences } from './preferences';
 import { cachedUri, cacheTrack, onCached, setCacheInUse } from './streamCache';
 import type { CatalogTrack, LibraryTrack } from './types';
@@ -755,6 +756,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (remoteControlled()) {
       return remote('playTracks', { tracks, index: start, shuffle: !!options?.shuffle, playlist_id: options?.playlistId ?? null });
     }
+    if (options?.playlistId) usePlaylists.getState().played(options.playlistId);
     let items = tracks.map((track, order) => fromLibrary(track, order, options?.playlistId));
     let first = Math.max(0, Math.min(start, items.length - 1));
     const shuffle = options?.shuffle ?? false;

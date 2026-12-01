@@ -12,6 +12,7 @@ import { albumCoverPath, authHeaders } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { localCoverUri, useOffline } from '@/lib/offline';
 import { usePlayer } from '@/lib/player';
+import { byLastPlayed, usePlaylists } from '@/lib/playlists';
 import { useRequests } from '@/lib/requests';
 import { colors } from '@/lib/theme';
 import type { CatalogTrack, LibraryTrack, Playlist } from '@/lib/types';
@@ -40,6 +41,8 @@ export default function Home() {
   const playlists = useApi<Playlist[]>(unreachable || isGuest ? null : '/api/jellyfin/playlists');
   const picks = useApi<{ tracks: CatalogTrack[] }>(unreachable ? null : '/api/recommendations', { limit: 12 });
   const { jobs, request } = useRequests();
+  const lastPlayed = usePlaylists((s) => s.lastPlayed);
+  const shelfPlaylists = useMemo(() => byLastPlayed(playlists.data ?? [], lastPlayed), [playlists.data, lastPlayed]);
 
   // Library songs only (previews cannot be replayed), newest first, each song once.
   const recent = useMemo(() => {
@@ -116,7 +119,7 @@ export default function Home() {
           <Shelf title={t('home.playlists')}>
             <FlatList
               horizontal
-              data={playlists.data}
+              data={shelfPlaylists}
               keyExtractor={(item) => item.id}
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.shelf}

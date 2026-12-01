@@ -157,7 +157,11 @@ export function CollectionScreen({ kind, id, downloaded, highlight }: { kind: Ki
   const allSaved = tracks.length > 0 && savedCount === tracks.length;
 
   const editablePlaylist = kind === 'playlist' && !local ? id : null;
-  const play = (index: number, shuffle = false) => usePlayer.getState().playTracks(tracks, index, { shuffle, playlistId: editablePlaylist });
+  const play = (index: number, shuffle = false) => {
+    // Downloaded-only pages pass no playlist ID to the queue, but still count as playing the playlist (Home order).
+    if (kind === 'playlist' && local) usePlaylists.getState().played(id);
+    usePlayer.getState().playTracks(tracks, index, { shuffle, playlistId: editablePlaylist });
+  };
 
   if (loading) {
     return (

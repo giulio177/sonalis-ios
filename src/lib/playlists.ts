@@ -26,8 +26,30 @@ function read(): SavedPlaylist[] {
   }
 }
 
+const playsFile = new File(supportDir, 'playlist-plays.json');
+
+function readPlays(): Record<string, number> {
+  try {
+    return playsFile.exists ? (JSON.parse(playsFile.textSync()) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Playlists played most recently first, then the ones never played here by name (the Home shelf). */
+export function byLastPlayed<T extends { id: string; name: string }>(playlists: T[], lastPlayed: Record<string, number>) {
+  return [...playlists].sort((a, b) => {
+    const played = (lastPlayed[b.id] ?? 0) - (lastPlayed[a.id] ?? 0);
+    return played || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  });
+}
+
 type PlaylistState = {
   playlists: SavedPlaylist[];
+  /** When each playlist last started playing on this iPhone (ms), saved in `playlist-plays.json`. */
+  lastPlayed: Record<string, number>;
+  /** A playlist started playing: it moves to the front of the Home shelf. */
+  played: (playlistId: string) => void;
   /** Fetches every playlist with its song IDs and saves them, so Downloads can show playlists offline. */
   refresh: () => Promise<void>;
   /** Updates one playlist after its page loaded online. */
@@ -43,6 +65,19 @@ type PlaylistState = {
 let running: Promise<void> | null = null;
 
 export const usePlaylists = create<PlaylistState>((set, get) => ({
+  lastPlayed: readPlays(),
+
+  played: (playlistId) => {
+    const lastPlayed = { ...get().lastPlayed, [playlistId]: Date.now() };
+    set({ lastPlayed });
+    try {
+      if (!supportDir.exists) supportDir.create({ intermediates: true });
+      playsFile.writeSync(JSON.stringify(lastPlayed));
+    } catch (error) {
+      console.warn('[playlists] could not save the play times', error);
+    }
+  },
+
   playlists: read(),
   revisions: {},
   changed: (playlistId) => {
