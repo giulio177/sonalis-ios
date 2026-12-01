@@ -127,6 +127,7 @@
     "recent": "Recently Downloaded"
   },
   "player": {
+    "playFailed": "Couldn’t play “{{title}}”. Check the connection and press play to try again.",
     "nothing": "Nothing playing",
     "lyrics": "Lyrics",
     "queue": "Up next",
@@ -168,11 +169,15 @@
     "seconds_other": "{{count}} seconds",
     "off": "Off",
     "otherUsers": "Show other users' activity",
-    "serverAddress": "Address",
-    "serverFooter": "The address this iPhone uses to reach Sonalis. Change it to switch between your home network, a VPN, or a domain.",
-    "serverChange": "Server address",
-    "serverChangeBody": "Another address of the same Sonalis server. You stay signed in.",
-    "serverChanged": "Server address updated",
+    "serverFooter": "Addresses of the same Sonalis server (home network, VPN, domain). The app uses the first home network address that answers, else the first other one, and checks again when the network changes. Tap an address to mark it as home network or outside, or remove it.",
+    "serverAdd": "Add address",
+    "serverAddBody": "Another address of the same Sonalis server, for example the home network IP or the VPN one. You stay signed in.",
+    "serverAdded": "Address added",
+    "serverHome": "Home network",
+    "serverOutside": "Outside",
+    "serverMarkHome": "Mark as home network",
+    "serverMarkOutside": "Mark as outside",
+    "serverRemove": "Remove address",
     "serverOther": "Different server",
     "serverOtherBody": "Your account is not signed in on that server. Sign in there?",
     "signInThere": "Sign in",
@@ -228,7 +233,12 @@
     "help": "Help",
     "guide": "Settings guide",
     "build": "build {{number}}",
-    "developmentBuild": "development"
+    "developmentBuild": "development",
+    "library": "Library",
+    "cbr": "Constant bitrate MP3",
+    "cbrFooter": "Converts variable bitrate MP3 files in the library to 320 kbps constant bitrate on the server, in the background, so streamed songs seek exactly. The previous files are kept for 30 days. The same setting as in the web app.",
+    "cbrRunning": "Converting: {{converted}} done, {{pending}} left, {{failed}} failed.",
+    "cbrIdle": "Up to date: {{converted}} converted since the server started, {{failed}} failed."
   },
   "errors": {
     "offlineTitle": "Offline mode",

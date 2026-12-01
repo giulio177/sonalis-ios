@@ -1,8 +1,39 @@
+diff --git a/node_modules/expo-audio/ios/AudioModule.swift b/node_modules/expo-audio/ios/AudioModule.swift
+index 6d26c72..f60ea6f 100644
+--- a/node_modules/expo-audio/ios/AudioModule.swift
++++ b/node_modules/expo-audio/ios/AudioModule.swift
+@@ -421,6 +421,10 @@ public class AudioModule: Module {
+         playlist.remove(at: index)
+       }
+ 
++      Function("replace") { (playlist, source: AudioSource, index: Int) in
++        playlist.replace(source: source, at: index)
++      }
++
+       Function("clear") { playlist in
+         playlist.clear()
+       }
 diff --git a/node_modules/expo-audio/ios/AudioPlaylist.swift b/node_modules/expo-audio/ios/AudioPlaylist.swift
-index 38e158f..ac3e6e5 100644
+index 38e158f..ba598b1 100644
 --- a/node_modules/expo-audio/ios/AudioPlaylist.swift
 +++ b/node_modules/expo-audio/ios/AudioPlaylist.swift
-@@ -155,7 +155,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -5,6 +5,7 @@ import Combine
+ private enum PlaylistConstants {
+   static let playlistStatusUpdate = "playlistStatusUpdate"
+   static let trackChanged = "trackChanged"
++  static let trackFailed = "trackFailed"
+ }
+ 
+ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayable {
+@@ -38,6 +39,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   private var timeToken: Any?
+   private var cancellables = Set<AnyCancellable>()
+   private var endObserver: NSObjectProtocol?
++  private var failObserver: NSObjectProtocol?
+ 
+   weak var owningRegistry: AudioComponentRegistry?
+ 
+@@ -155,7 +157,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
    func seekTo(seconds: Double) async {
      let time = CMTime(seconds: seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -11,17 +42,116 @@ index 38e158f..ac3e6e5 100644
          if let self {
            self.updateStatus(with: ["currentTime": self.currentTime])
          }
+@@ -196,6 +198,44 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+     updateStatus(with: ["trackCount": trackCount])
+   }
+ 
++  /// Swaps the source of one entry (a stream for its downloaded file) without touching the others: an upcoming
++  /// entry is swapped in the queue, the current one is reloaded (the caller seeks it back), a played one is
++  /// only remembered for when it plays again. `insert` + `remove` instead rebuilt the queue from the current
++  /// song, which restarted it.
++  func replace(source: AudioSource, at index: Int) {
++    guard validIndex(index) else {
++      return
++    }
++    sources[index] = source
++    let current = currentTrackIndex
++    if index < current || ref.currentItem == nil {
++      playerItems[index] = nil
++      return
++    }
++    if index == current {
++      let wasPlaying = isPlaying
++      rebuildPlaylist(startingAt: index)
++      if wasPlaying {
++        play(at: currentRate)
++      }
++      return
++    }
++    if let old = playerItems[index] {
++      ref.remove(old)
++    }
++    let item = AudioUtils.createAVPlayerItem(from: source)
++    playerItems[index] = item
++    if let item {
++      // After the closest earlier entry still in the queue (the current one at worst).
++      let previous = (current..<index).reversed().compactMap { playerItems[$0] }.first { ref.items().contains($0) }
++      if let previous {
++        ref.insert(item, after: previous)
++      } else {
++        ref.insert(item, after: nil)
++      }
++    }
++  }
++
+   func remove(at index: Int) {
+     guard validIndex(index) else {
+       return
+@@ -331,6 +371,8 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+         }
+         if status == .readyToPlay {
+           self.updateStatus(with: ["isLoaded": true])
++        } else if status == .failed, let item = self.ref.currentItem {
++          self.emitTrackFailed(item, error: item.error)
+         }
+       }
+       .store(in: &cancellables)
+@@ -351,7 +393,32 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+       .store(in: &cancellables)
+   }
+ 
++  // AVQueuePlayer drops a song that fails to load (or stops mid-stream) and moves on by itself, with no
++  // error for JavaScript; with a bad connection it ran through the whole queue. The app decides instead.
++  private func emitTrackFailed(_ item: AVPlayerItem, error: Error?) {
++    guard let index = playerItems.firstIndex(where: { $0 === item }) else {
++      return
++    }
++    let nsError = error as NSError?
++    self.emit(event: PlaylistConstants.trackFailed, payload: [
++      "index": index,
++      "error": nsError?.localizedDescription ?? "",
++      "code": nsError?.code ?? 0
++    ])
++  }
++
+   private func addPlaybackEndNotification() {
++    failObserver = NotificationCenter.default.addObserver(
++      forName: .AVPlayerItemFailedToPlayToEndTime,
++      object: nil,
++      queue: .main
++    ) { [weak self] notification in
++      guard let self, let item = notification.object as? AVPlayerItem else {
++        return
++      }
++      self.emitTrackFailed(item, error: notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)
++    }
++
+     endObserver = NotificationCenter.default.addObserver(
+       forName: .AVPlayerItemDidPlayToEndTime,
+       object: nil,
+@@ -424,6 +491,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+     if let endObserver {
+       NotificationCenter.default.removeObserver(endObserver)
+     }
++    if let failObserver {
++      NotificationCenter.default.removeObserver(failObserver)
++    }
+ 
+     if isActiveForLockScreen {
+       MediaController.shared.setActivePlayable(nil)
 diff --git a/node_modules/expo-audio/ios/AudioUtils.swift b/node_modules/expo-audio/ios/AudioUtils.swift
-index 41f63da..f07ec94 100644
+index 41f63da..89a944f 100644
 --- a/node_modules/expo-audio/ios/AudioUtils.swift
 +++ b/node_modules/expo-audio/ios/AudioUtils.swift
-@@ -86,9 +86,10 @@ struct AudioUtils {
+@@ -86,9 +86,12 @@ struct AudioUtils {
        url
      }
  
 -    var options: [String: Any]?
-+    // Precise timing: seeks in VBR MP3 land where they report, instead of an estimate seconds away.
-+    var options: [String: Any] = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
++    // Precise timing for files on disk: seeks in VBR MP3 land where they report, instead of an estimate seconds
++    // away. Never for streams: it makes AVFoundation read the whole file before playing, which on a slow
++    // connection delayed the start until the song was fully downloaded, or failed it.
++    var options: [String: Any] = [AVURLAssetPreferPreciseDurationAndTimingKey: finalUrl.isFileURL]
      if let headers = source.headers {
 -      options = ["AVURLAssetHTTPHeaderFieldsKey": headers]
 +      options["AVURLAssetHTTPHeaderFieldsKey"] = headers

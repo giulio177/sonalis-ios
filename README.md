@@ -81,7 +81,7 @@ With a free Apple ID, sideloaded apps expire after 7 days. SideStore and AltStor
 
 - The app connects over plain HTTP on your local network; iOS prompts for **Local Network** access on first use.
 - Outside the home network, use a VPN (Tailscale, WireGuard) or put the server behind HTTPS.
-- You can change the server address anytime in **Settings** without losing your session if the same server answers there.
+- In **Settings > Server** you can add more addresses of the same server (home network, VPN, domain) without losing your session. Home network addresses are used when they answer, so a stuck VPN at home does not stop playback; the app checks again when the network changes.
 - Downloaded songs play without any network connection.
 
 ## Free Apple ID limits

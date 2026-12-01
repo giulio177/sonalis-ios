@@ -127,6 +127,7 @@
     "recent": "Scaricati di recente"
   },
   "player": {
+    "playFailed": "Impossibile riprodurre “{{title}}”. Controlla la connessione e premi play per riprovare.",
     "nothing": "Nessuna riproduzione",
     "lyrics": "Testo",
     "queue": "In coda",
@@ -168,11 +169,15 @@
     "seconds_other": "{{count}} secondi",
     "off": "No",
     "otherUsers": "Mostra l'attività degli altri utenti",
-    "serverAddress": "Indirizzo",
-    "serverFooter": "L'indirizzo che questo iPhone usa per raggiungere Sonalis. Cambialo per passare tra rete di casa, VPN o dominio.",
-    "serverChange": "Indirizzo del server",
-    "serverChangeBody": "Un altro indirizzo dello stesso server Sonalis. Resti connesso.",
-    "serverChanged": "Indirizzo del server aggiornato",
+    "serverFooter": "Indirizzi dello stesso server Sonalis (rete di casa, VPN, dominio). L'app usa il primo indirizzo di casa che risponde, altrimenti il primo degli altri, e ricontrolla quando cambia la rete. Tocca un indirizzo per segnarlo come rete di casa o esterno, o per rimuoverlo.",
+    "serverAdd": "Aggiungi indirizzo",
+    "serverAddBody": "Un altro indirizzo dello stesso server Sonalis, per esempio l'IP della rete di casa o quello della VPN. Resti connesso.",
+    "serverAdded": "Indirizzo aggiunto",
+    "serverHome": "Rete di casa",
+    "serverOutside": "Esterno",
+    "serverMarkHome": "Segna come rete di casa",
+    "serverMarkOutside": "Segna come esterno",
+    "serverRemove": "Rimuovi indirizzo",
     "serverOther": "Server diverso",
     "serverOtherBody": "Il tuo account non ha accesso a quel server. Vuoi accedere lì?",
     "signInThere": "Accedi",
@@ -228,7 +233,12 @@
     "help": "Aiuto",
     "guide": "Guida alle impostazioni",
     "build": "build {{number}}",
-    "developmentBuild": "sviluppo"
+    "developmentBuild": "sviluppo",
+    "library": "Libreria",
+    "cbr": "MP3 a bitrate costante",
+    "cbrFooter": "Converte sul server, in background, i file MP3 a bitrate variabile della libreria in 320 kbps a bitrate costante, così i brani in streaming saltano con precisione. I file precedenti restano per 30 giorni. È la stessa impostazione della web app.",
+    "cbrRunning": "Conversione in corso: {{converted}} fatti, {{pending}} mancanti, {{failed}} non riusciti.",
+    "cbrIdle": "Tutto aggiornato: {{converted}} convertiti dall'avvio del server, {{failed}} non riusciti."
   },
   "errors": {
     "offlineTitle": "Modalità offline",

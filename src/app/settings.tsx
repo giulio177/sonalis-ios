@@ -32,7 +32,12 @@ type ServerSettings = {
   language: string;
   lyrics_edit_users?: boolean;
   jellyfin_music_paths?: string[];
+  cbr_convert?: boolean;
+  cbr_status?: CbrStatus;
 };
+
+/** Background conversion of variable bitrate MP3 files to constant bitrate (server `services/cbr_service.py`). */
+type CbrStatus = { enabled: boolean; running: boolean; pending: number; converted: number; failed: number };
 
 /** Every setting explained (why it exists, what it does), in the server repository. */
 const SETTINGS_GUIDE_URL = 'https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md';
@@ -206,47 +211,84 @@ function errorText(e: unknown, t: TFunction) {
 function ServerSection() {
   const { t } = useTranslation();
   const serverUrl = useAuth((s) => s.serverUrl);
+  const addresses = useAuth((s) => s.addresses);
   const unreachable = useAuth((s) => s.unreachable);
   const [busy, setBusy] = useState(false);
 
-  const change = () =>
+  const run = async (task: () => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await task();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = () =>
     Alert.prompt(
-      t('settings.serverChange'),
-      t('settings.serverChangeBody'),
-      async (input) => {
+      t('settings.serverAdd'),
+      t('settings.serverAddBody'),
+      (input) => {
         if (!input?.trim()) return;
-        setBusy(true);
-        try {
-          await useAuth.getState().changeServer(input);
-          toast(t('settings.serverChanged'));
-        } catch (e) {
-          if (e instanceof ApiError && e.status === 401) {
-            Alert.alert(t('settings.serverOther'), t('settings.serverOtherBody'), [
-              { text: t('common.cancel'), style: 'cancel' },
-              {
-                text: t('settings.signInThere'),
-                onPress: () => {
-                  usePlayer.getState().stop();
-                  useAuth.setState({ serverUrl: input.trim() });
-                  useAuth.getState().expire();
+        run(async () => {
+          try {
+            await useAuth.getState().addAddress(input);
+            toast(t('settings.serverAdded'));
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 401) {
+              Alert.alert(t('settings.serverOther'), t('settings.serverOtherBody'), [
+                { text: t('common.cancel'), style: 'cancel' },
+                {
+                  text: t('settings.signInThere'),
+                  onPress: () => {
+                    usePlayer.getState().stop();
+                    useAuth.setState({ serverUrl: input.trim() });
+                    useAuth.getState().expire();
+                  },
                 },
-              },
-            ]);
-          } else {
-            Alert.alert(t('settings.serverChange'), errorText(e, t));
+              ]);
+            } else {
+              Alert.alert(t('settings.serverAdd'), errorText(e, t));
+            }
           }
-        } finally {
-          setBusy(false);
-        }
+        });
       },
       'plain-text',
-      serverUrl,
+      '',
       'url',
     );
 
+  const menuFor = (url: string, local: boolean): MenuItem[] => [
+    {
+      id: 'kind',
+      title: local ? t('settings.serverMarkOutside') : t('settings.serverMarkHome'),
+      systemImage: local ? 'globe' : 'house',
+      run: () => run(() => useAuth.getState().setAddressLocal(url, !local)),
+    },
+    ...(addresses.length > 1
+      ? [
+          {
+            id: 'remove',
+            title: t('settings.serverRemove'),
+            systemImage: 'trash',
+            destructive: true,
+            group: 1,
+            run: () => run(() => useAuth.getState().removeAddress(url)),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <Section title={t('settings.server')} footer={t('settings.serverFooter')}>
-      <Row label={t('settings.serverAddress')} value={serverUrl} onPress={busy ? undefined : change}>
+      {addresses.map((address) => (
+        <Menu key={address.url} items={menuFor(address.url, address.local)} cancelLabel={t('common.cancel')} accessibilityLabel={address.url}>
+          <Row label={address.url} value={address.local ? t('settings.serverHome') : t('settings.serverOutside')}>
+            {address.url === serverUrl ? <Symbol name="checkmark" fallback="checkmark" size={14} color={colors.textSecondary} /> : null}
+          </Row>
+        </Menu>
+      ))}
+      <Row label={t('settings.serverAdd')} onPress={busy ? undefined : add}>
         {busy ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
       </Row>
       <Row label={t('settings.status')} value={unreachable ? t('settings.statusOffline') : t('settings.statusOnline')} last />
@@ -475,8 +517,41 @@ function AdminSections() {
         <AccentButton label={t('settings.save')} onPress={save} loading={busy === 'save'} disabled={!changed} style={{ flex: 1 }} />
       </View>
       <PermissionsSection value={!!settings.data.lyrics_edit_users} onSaved={settings.refresh} />
+      <LibrarySection value={!!settings.data.cbr_convert} status={settings.data.cbr_status} onSaved={settings.refresh} />
       <AliasSection />
     </>
+  );
+}
+
+function LibrarySection({ value, status, onSaved }: { value: boolean; status?: CbrStatus; onSaved: () => Promise<void> }) {
+  const { t } = useTranslation();
+  const { accent } = useAccent();
+  const [pending, setPending] = useState<boolean | null>(null);
+  const set = async (on: boolean) => {
+    setPending(on);
+    try {
+      await api('/api/settings', { method: 'POST', body: { cbr_convert: on } });
+      await onSaved();
+    } catch (e) {
+      Alert.alert(t('settings.library'), errorText(e, t));
+    } finally {
+      setPending(null);
+    }
+  };
+  const progress =
+    value && status
+      ? t(status.running && status.pending ? 'settings.cbrRunning' : 'settings.cbrIdle', {
+          converted: status.converted,
+          pending: status.pending,
+          failed: status.failed,
+        })
+      : null;
+  return (
+    <Section title={t('settings.library')} footer={progress ? `${t('settings.cbrFooter')}\n\n${progress}` : t('settings.cbrFooter')}>
+      <Row label={t('settings.cbr')} last>
+        <Switch value={pending ?? value} trackColor={{ true: accent }} onValueChange={set} />
+      </Row>
+    </Section>
   );
 }
 

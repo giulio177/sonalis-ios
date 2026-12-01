@@ -1,10 +1,14 @@
 import { createAudioPlayer, createAudioPlaylist, setAudioModeAsync, type AudioPlayer, type AudioPlaylist, type AudioSource } from 'expo-audio';
 import { Directory, File, Paths } from 'expo-file-system';
 import { create } from 'zustand';
+import { toast } from '@/components/Toast';
 import { absoluteUrl, albumCoverPath, api, authHeaders } from './api';
+import { useAuth } from './auth';
 import { rememberGain, useLoudness, volumeFor } from './loudness';
 import { localAudioUri, localCoverUri, saveArtwork, streamPath, supportDir, useOffline } from './offline';
+import i18n from './i18n';
 import { usePreferences } from './preferences';
+import { cachedUri, cacheTrack, onCached, setCacheInUse } from './streamCache';
 import type { CatalogTrack, LibraryTrack } from './types';
 
 export type QueueItem = {
@@ -80,6 +84,13 @@ let pendingSeek: number | null = null;
 /** A restored queue has not played yet: the first play starts the lock screen and the history entry. */
 let restoredIdle = false;
 let keySeq = 0;
+/**
+ * Song the player stopped on while the native queue no longer matches it: a song that failed to load or stopped
+ * mid-stream (the native queue skips it on its own, which with a bad connection ran through the whole queue in a
+ * second), or a queue reloaded for another server address. Native status and track changes are ignored while
+ * parked; the next play, skip, or queue tap loads the queue again from that song (`playFrom`).
+ */
+let parked: { index: number; position: number } | null = null;
 
 function nextKey() {
   keySeq += 1;
@@ -108,12 +119,77 @@ function fromLibrary(track: LibraryTrack, order: number, playlistId?: string | n
   };
 }
 
-/** Downloaded tracks play from disk; everything else streams from the server. */
+/** Queue entries whose native source is a file on disk (download or stream copy): their seeks are exact. */
+const onDisk = new Set<string>();
+
+/** File on disk for a library song: its download, else the copy saved while it streamed (`streamCache.ts`). */
+function localUri(item: QueueItem) {
+  if (item.kind !== 'library') return null;
+  const offline = useOffline.getState().tracks[item.id];
+  return offline ? localAudioUri(offline) : cachedUri(item.id);
+}
+
+/** Downloaded (or already streamed) tracks play from disk; everything else streams from the server. */
 function sourceFor(item: QueueItem): AudioSource {
   if (item.kind === 'preview') return { uri: item.library?.stream_url ?? '', name: item.title };
-  const offline = useOffline.getState().tracks[item.id];
-  if (offline) return { uri: localAudioUri(offline), name: item.title };
+  const local = localUri(item);
+  if (local) {
+    onDisk.add(item.key);
+    return { uri: local, name: item.title };
+  }
+  onDisk.delete(item.key);
   return { uri: absoluteUrl(streamPath(item.library!)), headers: authHeaders(), name: item.title };
+}
+
+/** Swaps one native entry to its file on disk (`replace` from the expo-audio patch). */
+function swapToDisk(index: number) {
+  const item = usePlayer.getState().queue[index];
+  if (!playlist || !item || onDisk.has(item.key) || !localUri(item)) return false;
+  (playlist as unknown as { replace: (source: AudioSource, index: number) => void }).replace(sourceFor(item), index);
+  return true;
+}
+
+// --- Copy of the streamed song (exact seeks once it is on disk) ---------------
+
+/** Seconds a streamed song must play without buffering before its copy is saved (never competes with a weak start). */
+const CACHE_AFTER = 10;
+/** A seek waiting for the song's file on disk to load (seeking an item that is not ready yet is unsafe). */
+let seekAfterSwap: { key: string; seconds: number; resume: boolean; reloaded: boolean } | null = null;
+const caching = { key: null as string | null, heard: 0, last: 0, started: false };
+
+/** Called on every status update: starts saving the current streamed song once playback is steady. */
+function cacheWhenSteady(index: number, time: number, playing: boolean, buffering: boolean) {
+  const item = usePlayer.getState().queue[index];
+  if (!item || item.kind !== 'library' || !item.library || onDisk.has(item.key)) return;
+  if (caching.key !== item.key) Object.assign(caching, { key: item.key, heard: 0, last: time, started: false });
+  const delta = time - caching.last;
+  caching.last = time;
+  if (caching.started) return;
+  if (buffering) caching.heard = 0;
+  else if (playing && delta > 0 && delta < 2) caching.heard += delta;
+  if (caching.heard < CACHE_AFTER) return;
+  caching.started = true;
+  cacheTrack(item.library);
+}
+
+setCacheInUse(() => new Set(usePlayer.getState().queue.map((item) => item.id)));
+
+// A copy is ready: queued entries of that song play it from disk; the current one switches at its next seek.
+onCached((id) => {
+  if (!playlist || !nativeLoaded || parked) return;
+  const { queue, index } = usePlayer.getState();
+  for (let i = index + 1; i < queue.length; i++) {
+    if (queue[i].id === id) swapToDisk(i);
+  }
+});
+
+/**
+ * Length of the song at a queue index: the server's (Jellyfin measures the file) for library songs, else what
+ * the native player reports. Streams load without precise timing, so iOS only estimates their length.
+ */
+function songDuration(index: number, native: number) {
+  const item = usePlayer.getState().queue[index];
+  return (item?.kind === 'library' && item.duration > 0 ? item.duration : native) || 0;
 }
 
 /** Player volume of a queue entry: the volume stabilizer's level for library songs, full for previews. */
@@ -146,28 +222,123 @@ function getPlaylist() {
   if (!playlist) {
     playlist = createAudioPlaylist({ loop: 'none', updateInterval: 500 });
     playlist.addListener('playlistStatusUpdate', (status) => {
+      // Parked: the native queue may have moved past the song, but the player keeps showing it.
+      if (parked) {
+        if (status.playing) playlist?.pause();
+        return usePlayer.setState({ playing: false, buffering: false });
+      }
       tracker.tick(status.currentTime, status.playing);
-      crossfade.check(status.currentTime, status.duration, status.playing, status.isBuffering, status.currentIndex);
+      cacheWhenSteady(status.currentIndex, status.currentTime, status.playing, status.isBuffering);
+      const swap = seekAfterSwap;
+      // Updates queued before the swap still describe the old (loaded) item: wait for the new one to load.
+      if (swap && !status.isLoaded) swap.reloaded = true;
+      if (swap?.reloaded && status.isLoaded && usePlayer.getState().queue[status.currentIndex]?.key === swap.key) {
+        seekAfterSwap = null;
+        playlist!.seekTo(swap.seconds).then(() => {
+          if (swap.resume) playlist?.play();
+        });
+      }
+      const duration = songDuration(status.currentIndex, status.duration);
+      crossfade.check(status.currentTime, duration, status.playing, status.isBuffering, status.currentIndex);
       applyVolume();
       usePlayer.setState({
         playing: status.playing,
         buffering: status.isBuffering,
         // A restored song reports 0 until it plays; keep showing where it stopped.
-        position: pendingSeek ?? status.currentTime,
-        duration: status.duration || usePlayer.getState().queue[status.currentIndex]?.duration || 0,
+        position: seekAfterSwap?.seconds ?? pendingSeek ?? status.currentTime,
+        duration,
         index: status.currentIndex,
       });
     });
     playlist.addListener('trackChanged', ({ currentIndex }) => {
+      seekAfterSwap = null;
+      if (parked) return;
       pendingSeek = null;
       restoredIdle = false;
       usePlayer.setState({ index: currentIndex, position: 0 });
       applyVolume();
       onTrackStart();
     });
+    // Emitted by the patched expo-audio (patches/expo-audio+58.0.12.patch), not in its typings.
+    (playlist as unknown as TrackFailedEmitter).addListener('trackFailed', onTrackFailed);
   }
   return playlist;
 }
+
+type TrackFailedEvent = { index: number; error: string; code: number };
+type TrackFailedEmitter = { addListener: (event: 'trackFailed', listener: (event: TrackFailedEvent) => void) => void };
+
+function onTrackFailed({ index, error, code }: TrackFailedEvent) {
+  // Only the first failure counts: songs after it fail too while the connection is down.
+  if (parked || !nativeLoaded) return;
+  const item = usePlayer.getState().queue[index];
+  if (!item) return;
+  console.warn(`[player] could not play "${item.title}" (${code}): ${error}`);
+  parked = { index, position: 0 };
+  crossfade.dispose();
+  tracker.flush();
+  playlist?.pause();
+  usePlayer.setState({ index, playing: false, buffering: false, position: 0, duration: item.duration });
+  saveSession();
+  // Another address of the server may answer (VPN stuck at home, Wi-Fi left): then play on at once.
+  useAuth
+    .getState()
+    .pickServer()
+    .then((changed) => {
+      if (parked?.index !== index) return;
+      if (changed) usePlayer.getState().toggle();
+      else toast(i18n.t('player.playFailed', { title: item.title }));
+    });
+}
+
+/** Leaves the parked state; returns where it stopped, or null when it was not parked. */
+function unpark() {
+  const at = parked;
+  parked = null;
+  return at;
+}
+
+/** Loads the queue again from a song (after a failure or an address switch) and plays it. */
+function playFrom(index: number, position = 0) {
+  crossfade.dispose();
+  pendingSeek = null;
+  restoredIdle = false;
+  const pl = getPlaylist();
+  usePlayer.setState({ index, position });
+  ensureAudioMode().then(() => {
+    // The native queue announces the song (trackChanged, which starts it here) only when its index changes.
+    const sameIndex = pl.currentIndex === index;
+    pl.skipTo(index);
+    pl.play();
+    if (position > 0) pl.seekTo(position);
+    if (sameIndex) onTrackStart();
+  });
+}
+
+/**
+ * The server address changed: streamed songs in the native queue still point at the old one. While a song
+ * plays it keeps its connection and only the next songs are reloaded; otherwise the whole queue is, parked on
+ * the current song.
+ */
+function serverChanged() {
+  if (!nativeLoaded || !playlist) return;
+  const { queue, index, position, playing } = usePlayer.getState();
+  const offline = useOffline.getState().tracks;
+  if (!queue.some((item) => item.kind === 'library' && !offline[item.id])) return;
+  if (playing && !parked) {
+    replaceUpcoming(queue.slice(index + 1));
+    return;
+  }
+  parked = parked ?? { index, position: pendingSeek ?? position };
+  crossfade.dispose();
+  playlist.pause();
+  playlist.clear();
+  for (const item of queue) playlist.add(sourceFor(item));
+}
+
+useAuth.subscribe((state, previous) => {
+  if (state.serverUrl !== previous.serverUrl && previous.serverUrl) serverChanged();
+});
 
 // --- Crossfade -------------------------------------------------------------
 
@@ -237,7 +408,7 @@ const crossfade = {
     const pl = playlist;
     const tail = this.tail;
     if (this.state !== 'syncing' || !pl || !tail) return;
-    const duration = pl.duration;
+    const duration = songDuration(pl.currentIndex, pl.duration);
     if ((!pl.playing && !pl.isBuffering) || !duration || usePlayer.getState().queue[pl.currentIndex]?.key !== this.key) return this.abort();
     const remaining = duration - pl.currentTime;
     let aligned = false;
@@ -266,7 +437,7 @@ const crossfade = {
     const pl = playlist;
     const tail = this.tail;
     if (!pl || !tail || this.nextIndex() < 0) return this.abort();
-    const fade = Math.max(1, Math.min(this.seconds(), pl.duration - pl.currentTime));
+    const fade = Math.max(1, Math.min(this.seconds(), songDuration(pl.currentIndex, pl.duration) - pl.currentTime));
     if (this.timer !== null) clearInterval(this.timer);
     const { queue } = usePlayer.getState();
     // Each song keeps its own level (volume stabilizer) through the fade.
@@ -492,6 +663,7 @@ function unloadNative() {
     lockScreenActive = false;
   }
   nativeLoaded = false;
+  parked = null;
   pendingSeek = null;
   restoredIdle = false;
 }
@@ -530,6 +702,7 @@ function loadPaused(items: QueueItem[], index: number, position: number, repeat:
 
 function load(items: QueueItem[], start: number, startAt = 0) {
   crossfade.dispose();
+  parked = null;
   const pl = getPlaylist();
   pl.pause();
   pl.clear();
@@ -652,11 +825,13 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       return remote('removeAt', { index: i });
     }
     getPlaylist().remove(i);
+    if (parked && i < parked.index) parked.index -= 1;
     set({ queue: queue.filter((_, j) => j !== i), index: i < index ? index - 1 : index });
   },
 
   skipTo: (i) => {
     if (remoteControlled()) return remote('skipTo', { index: i });
+    if (unpark()) return playFrom(i);
     crossfade.dispose();
     const pl = getPlaylist();
     pl.skipTo(i);
@@ -676,6 +851,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       load(queue, index, position);
       return;
     }
+    const at = unpark();
+    if (at) return playFrom(at.index, at.position);
     if (pl.playing) {
       crossfade.dispose();
       pl.pause();
@@ -699,6 +876,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   next: () => {
     if (remoteControlled()) return remote('next');
+    const at = unpark();
+    if (at) {
+      const { queue, repeat } = get();
+      if (at.index + 1 < queue.length) return playFrom(at.index + 1);
+      if (repeat === 'all') return playFrom(0);
+      parked = at;
+      return;
+    }
     // During a fade the queue already moved on: just finish the fade.
     if (crossfade.fading) return crossfade.dispose();
     crossfade.dispose();
@@ -707,6 +892,8 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   previous: () => {
     if (remoteControlled()) return remote('previous');
+    const at = unpark();
+    if (at) return playFrom(at.position > 3 || at.index === 0 ? at.index : at.index - 1);
     crossfade.dispose();
     const pl = getPlaylist();
     if (pl.currentTime > 3 || pl.currentIndex === 0) pl.seekTo(0);
@@ -718,6 +905,12 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       set({ position: seconds });
       return remote('seek', { position: seconds });
     }
+    // Parked: the native player holds another song; the next play starts from the new spot.
+    if (parked) {
+      parked.position = seconds;
+      set({ position: seconds });
+      return;
+    }
     // Not loaded yet (restored, never played): remember the new spot for the first play.
     if (pendingSeek !== null) {
       pendingSeek = seconds;
@@ -726,7 +919,21 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }
     crossfade.dispose();
     tracker.lastTime = seconds;
-    getPlaylist().seekTo(seconds);
+    const pl = getPlaylist();
+    const { queue, index } = get();
+    const item = queue[index];
+    // A streamed song seeks by estimate: move it to its file on disk first when there is one (paused, then
+    // sought once loaded), else start saving it.
+    if (item && !onDisk.has(item.key) && localUri(item)) {
+      const resume = pl.playing;
+      pl.pause();
+      seekAfterSwap = { key: item.key, seconds, resume, reloaded: false };
+      set({ position: seconds });
+      swapToDisk(index);
+      return;
+    }
+    if (item?.kind === 'library' && item.library && !onDisk.has(item.key)) cacheTrack(item.library);
+    pl.seekTo(seconds);
   },
 
   cycleRepeat: () => {
@@ -839,8 +1046,7 @@ useOffline.subscribe((state, prev) => {
   for (let i = index + 1; i < queue.length; i++) {
     const item = queue[i];
     if (item.kind !== 'library' || !state.tracks[item.id] || prev.tracks[item.id]) continue;
-    playlist.remove(i);
-    playlist.insert(sourceFor(item), i);
+    swapToDisk(i);
   }
 });
 

@@ -1,7 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 import { create } from 'zustand';
-import { absoluteUrl, albumCoverPath, api, authHeaders } from './api';
+import { absoluteUrl, albumCoverPath, api, authHeaders, serverPath } from './api';
 import { rememberGain } from './loudness';
 import type { LibraryTrack, Lyrics } from './types';
 
@@ -215,7 +215,8 @@ export async function saveArtwork(paths: (string | null | undefined)[], dest: Fi
   for (const path of paths) {
     if (!path) continue;
     try {
-      const res = await fetch(absoluteUrl(path), { headers: authHeaders(), credentials: 'omit' });
+      // A URL made with another address of the server goes to the address in use now.
+      const res = await fetch(absoluteUrl(serverPath(path) ?? path), { headers: authHeaders(), credentials: 'omit' });
       if (!res.ok) continue;
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (!bytes.length) continue;

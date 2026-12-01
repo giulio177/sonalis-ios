@@ -1,4 +1,4 @@
-type Session = { serverUrl: string; token: string | null };
+type Session = { serverUrl: string; addresses?: { url: string }[]; token: string | null };
 
 // The auth store registers itself here, so this module does not import it (no require cycle).
 let currentSession: () => Session = () => ({ serverUrl: '', token: null });
@@ -45,11 +45,17 @@ export function absoluteUrl(path: string, server = currentSession().serverUrl) {
   return `${server}${path.startsWith('/') ? '' : '/'}${path}`;
 }
 
-/** Backend path of a URL on the current server (`/api/...`), or null for other hosts. */
+/**
+ * Backend path of a URL on this server (`/api/...`), or null for other hosts. Any known address of the server
+ * counts, so a URL made with the previous address follows a switch to another one.
+ */
 export function serverPath(url: string) {
   if (url.startsWith('/')) return url;
-  const server = currentSession().serverUrl;
-  return server && url.startsWith(`${server}/`) ? url.slice(server.length) : null;
+  const { serverUrl, addresses = [] } = currentSession();
+  for (const server of [serverUrl, ...addresses.map((a) => a.url)]) {
+    if (server && url.startsWith(`${server}/`)) return url.slice(server.length);
+  }
+  return null;
 }
 
 /** Album artwork, used when a song has no image of its own (Jellyfin keeps most artwork on the album). */
