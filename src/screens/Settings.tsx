@@ -9,7 +9,7 @@ import { Cover } from '@/components/Cover';
 import { Menu, type MenuItem } from '@/components/Menu';
 import { Symbol } from '@/components/Symbol';
 import { toast } from '@/components/Toast';
-import { AccentButton, Backdrop, Glass } from '@/components/ui';
+import { AccentButton, Glass } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useLoudness } from '@/lib/loudness';
@@ -45,11 +45,19 @@ const SETTINGS_GUIDE_URL = 'https://github.com/giulio177/sonalis/blob/main/docs/
 export type SettingsPageId = 'device' | 'preferences' | 'server' | 'library';
 
 /** Pages under the Settings home, in order, with who sees them. */
-export const SETTINGS_PAGES: { id: SettingsPageId; title: string; icon: React.ComponentProps<typeof Symbol>['name']; fallback: React.ComponentProps<typeof Symbol>['fallback']; admin?: boolean }[] = [
-  { id: 'device', title: 'settings.pageDevice', icon: 'iphone', fallback: 'phone-portrait-outline' },
-  { id: 'preferences', title: 'settings.pagePreferences', icon: 'paintbrush', fallback: 'color-palette-outline' },
-  { id: 'server', title: 'settings.pageServer', icon: 'server.rack', fallback: 'server-outline', admin: true },
-  { id: 'library', title: 'settings.pageLibrary', icon: 'music.note.list', fallback: 'library-outline', admin: true },
+/** Like the iOS Settings app: a filled glyph on its own system color per page. */
+export const SETTINGS_PAGES: {
+  id: SettingsPageId;
+  title: string;
+  icon: React.ComponentProps<typeof Symbol>['name'];
+  fallback: React.ComponentProps<typeof Symbol>['fallback'];
+  color: string;
+  admin?: boolean;
+}[] = [
+  { id: 'device', title: 'settings.pageDevice', icon: 'iphone', fallback: 'phone-portrait', color: '#8E8E93' },
+  { id: 'preferences', title: 'settings.pagePreferences', icon: 'paintpalette.fill', fallback: 'color-palette', color: '#0A84FF' },
+  { id: 'server', title: 'settings.pageServer', icon: 'externaldrive.fill', fallback: 'server', color: '#30D158', admin: true },
+  { id: 'library', title: 'settings.pageLibrary', icon: 'music.note', fallback: 'musical-notes', color: '#FF375F', admin: true },
 ];
 
 /**
@@ -59,7 +67,6 @@ export const SETTINGS_PAGES: { id: SettingsPageId; title: string; icon: React.Co
  */
 export function SettingsHome() {
   const { t } = useTranslation();
-  const { accent } = useAccent();
   const user = useAuth((s) => s.user);
   const unreachable = useAuth((s) => s.unreachable);
   const signedIn = !!user && !user.is_guest;
@@ -67,57 +74,54 @@ export function SettingsHome() {
   const pages = SETTINGS_PAGES.filter((page) => !page.admin || (user?.is_admin && !unreachable));
 
   return (
-    <View style={{ flex: 1 }}>
-      <Backdrop />
-      <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <Text style={styles.title}>{t('tabs.settings')}</Text>
-          {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
+    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <Text style={styles.title}>{t('tabs.settings')}</Text>
+        {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
 
-          <Glass style={styles.profile}>
-            <Cover path={signedIn && user?.id ? `/api/jellyfin/user-image/${user.id}` : null} size={56} round />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.profileName} numberOfLines={1}>
-                {user?.name ?? ''}
-              </Text>
-              <Text style={styles.profileRole}>{role}</Text>
-            </View>
-          </Glass>
+        <Glass style={styles.profile}>
+          <Cover path={signedIn && user?.id ? `/api/jellyfin/user-image/${user.id}` : null} size={56} round />
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.profileName} numberOfLines={1}>
+              {user?.name ?? ''}
+            </Text>
+            <Text style={styles.profileRole}>{role}</Text>
+          </View>
+        </Glass>
 
-          <Glass style={[styles.card, { marginTop: 22 }]}>
-            {pages.map((page, i) => (
-              <Pressable
-                key={page.id}
-                onPress={() => router.push(`/settings/${page.id}`)}
-                style={({ pressed }) => [styles.row, i < pages.length - 1 && styles.rowBorder, pressed && styles.pressed]}
-              >
-                <View style={[styles.navIcon, { backgroundColor: accent }]}>
-                  <Symbol name={page.icon} fallback={page.fallback} size={15} color="#fff" />
-                </View>
-                <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t(page.title)}</Text>
-                <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
-              </Pressable>
-            ))}
-          </Glass>
+        <Glass style={[styles.card, { marginTop: 22 }]}>
+          {pages.map((page, i) => (
+            <Pressable
+              key={page.id}
+              onPress={() => router.push(`/settings/${page.id}`)}
+              style={({ pressed }) => [styles.row, i < pages.length - 1 && styles.rowBorder, pressed && styles.pressed]}
+            >
+              <View style={[styles.navIcon, { backgroundColor: page.color }]}>
+                <Symbol name={page.icon} fallback={page.fallback} size={17} color="#fff" />
+              </View>
+              <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t(page.title)}</Text>
+              <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+            </Pressable>
+          ))}
+        </Glass>
 
-          <Section title={t('settings.help')}>
-            <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
-          </Section>
+        <Section title={t('settings.help')}>
+          <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
+        </Section>
 
-          <AccentButton
-            label={t('settings.signOut')}
-            icon="log-out-outline"
-            variant="glass"
-            onPress={() => {
-              usePlayer.getState().stop();
-              useAuth.getState().logout();
-            }}
-            style={{ marginTop: 24 }}
-          />
-          <BuildInfo />
-        </ScrollView>
-      </SafeAreaView>
-    </View>
+        <AccentButton
+          label={t('settings.signOut')}
+          icon="log-out-outline"
+          variant="glass"
+          onPress={() => {
+            usePlayer.getState().stop();
+            useAuth.getState().logout();
+          }}
+          style={{ marginTop: 24 }}
+        />
+        <BuildInfo />
+      </ScrollView>
+    </SafeAreaView>
   );
 }
 
@@ -127,9 +131,13 @@ export function SettingsPage({ page }: { page: SettingsPageId }) {
   const isAdmin = useAuth((s) => !!s.user?.is_admin);
   const unreachable = useAuth((s) => s.unreachable);
   return (
-    <View style={{ flex: 1 }}>
-      <Backdrop />
-      <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.pageScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    <ScrollView
+      style={{ flex: 1 }}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.pageScroll}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+    >
         {unreachable && (page === 'server' || page === 'library') ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
         {page === 'device' ? (
           <>
@@ -146,8 +154,7 @@ export function SettingsPage({ page }: { page: SettingsPageId }) {
         ) : page === 'library' && isAdmin && !unreachable ? (
           <LibraryAdmin />
         ) : null}
-      </ScrollView>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -774,7 +781,7 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 80, gap: 6 },
   pageScroll: { padding: 16, paddingTop: 0, paddingBottom: 80, gap: 6 },
   title: { color: colors.text, fontSize: 34, fontWeight: '800', marginBottom: 10 },
-  navIcon: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  navIcon: { width: 30, height: 30, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
   profileName: { color: colors.text, fontSize: 20, fontWeight: '700' },
   profileRole: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },

@@ -4,6 +4,7 @@ import { memo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import type { SharedValue } from 'react-native-reanimated';
 import { formatTime } from '@/lib/format';
 import { success } from '@/lib/haptics';
 import { albumCoverPath, ApiError, authHeaders } from '@/lib/api';
@@ -17,6 +18,7 @@ import type { LibraryTrack } from '@/lib/types';
 import { Cover, coverCandidateUrls } from './Cover';
 import { ContextMenu, hasNativeContextMenu, showActionSheet, type MenuItem } from './Menu';
 import { Symbol } from './Symbol';
+import { SwipeReveal } from './SwipeReveal';
 import { toast } from './Toast';
 
 /** Download state badge: progress ring while downloading, check mark when saved. */
@@ -120,17 +122,17 @@ type Props = {
 };
 
 /** Panel shown under a row while it is swiped: right plays next, left adds to the end of the queue. */
-function SwipeAction({ side }: { side: 'next' | 'last' }) {
+function SwipeAction({ side, translation }: { side: 'next' | 'last'; translation: SharedValue<number> }) {
   const { accent } = useAccent();
   return (
-    <View style={[styles.action, side === 'next' ? styles.actionNext : styles.actionLast, { backgroundColor: accent }]}>
+    <SwipeReveal translation={translation} side={side === 'next' ? 'left' : 'right'} color={accent}>
       <Symbol
         name={side === 'next' ? 'text.line.first.and.arrowtriangle.forward' : 'text.line.last.and.arrowtriangle.forward'}
         fallback={side === 'next' ? 'play-skip-forward' : 'list'}
         size={22}
         color="#fff"
       />
-    </View>
+    </SwipeReveal>
   );
 }
 
@@ -162,8 +164,8 @@ function QueueSwipe({ track, children }: { track: LibraryTrack; children: React.
       overshootRight={false}
       // Leave the screen edge to the system back swipe.
       hitSlop={{ left: -24 }}
-      renderLeftActions={() => <SwipeAction side="next" />}
-      renderRightActions={() => <SwipeAction side="last" />}
+      renderLeftActions={(_, translation) => <SwipeAction side="next" translation={translation} />}
+      renderRightActions={(_, translation) => <SwipeAction side="last" translation={translation} />}
       onSwipeableWillOpen={run}
     >
       {children}
@@ -231,8 +233,5 @@ const styles = StyleSheet.create({
   artist: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },
   trailing: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   duration: { color: colors.textTertiary, fontSize: 13, fontVariant: ['tabular-nums'], minWidth: 36, textAlign: 'right' },
-  action: { width: 88, justifyContent: 'center', alignItems: 'center' },
-  actionNext: { alignItems: 'flex-start', paddingLeft: 28 },
-  actionLast: { alignItems: 'flex-end', paddingRight: 28 },
   progress: { fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
 });

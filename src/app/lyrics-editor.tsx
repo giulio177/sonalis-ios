@@ -7,7 +7,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Menu, showActionSheet, type MenuItem } from '@/components/Menu';
 import { Symbol } from '@/components/Symbol';
 import { toast } from '@/components/Toast';
-import { Backdrop } from '@/components/ui';
+import { SWIPE_ACTION_WIDTH, SwipeReveal } from '@/components/SwipeReveal';
+import { Backdrop, Glass } from '@/components/ui';
 import { api, ApiError } from '@/lib/api';
 import { formatTime } from '@/lib/format';
 import { tap } from '@/lib/haptics';
@@ -276,9 +277,7 @@ export default function LyricsEditor() {
       <Backdrop />
       <SafeAreaView edges={['top', 'bottom']} style={{ flex: 1 }}>
         <View style={styles.header}>
-          <Pressable onPress={close} hitSlop={10}>
-            <Text style={styles.headerButton}>{t('common.cancel')}</Text>
-          </Pressable>
+          <CircleButton symbol="xmark" fallback="close" label={t('common.cancel')} onPress={close} />
           <View style={{ flex: 1, alignItems: 'center', minWidth: 0 }}>
             <Text style={styles.title}>{t('lyricsEditor.title')}</Text>
             {title ? (
@@ -287,15 +286,20 @@ export default function LyricsEditor() {
               </Text>
             ) : null}
           </View>
-          <Pressable onPress={save} disabled={saving || !lines?.length || !dirty} hitSlop={10}>
-            {saving ? (
+          {saving ? (
+            <View style={styles.circle}>
               <ActivityIndicator color={accent} />
-            ) : (
-              <Text style={[styles.headerButton, { color: accent, fontWeight: '700' }, (!lines?.length || !dirty) && { opacity: 0.4 }]}>
-                {t('lyricsEditor.save')}
-              </Text>
-            )}
-          </Pressable>
+            </View>
+          ) : (
+            <CircleButton
+              symbol="checkmark"
+              fallback="checkmark"
+              label={t('lyricsEditor.save')}
+              filled={!!lines?.length && dirty}
+              disabled={!lines?.length || !dirty}
+              onPress={save}
+            />
+          )}
         </View>
 
         <View style={styles.toolbar}>
@@ -309,8 +313,10 @@ export default function LyricsEditor() {
             active={timing}
             onPress={() => (timing ? setTiming(false) : startTiming())}
           />
-          <Menu items={moreItems} cancelLabel={t('common.cancel')} accessibilityLabel={t('common.more')} style={styles.tool}>
-            <Symbol name="ellipsis" fallback="ellipsis-horizontal" size={17} color={colors.text} />
+          <Menu items={moreItems} cancelLabel={t('common.cancel')} accessibilityLabel={t('common.more')} style={styles.toolMenu}>
+            <Glass style={styles.tool}>
+              <Symbol name="ellipsis" fallback="ellipsis-horizontal" size={17} color={colors.text} />
+            </Glass>
           </Menu>
         </View>
 
@@ -320,7 +326,7 @@ export default function LyricsEditor() {
           <Text style={styles.hint}>{t(timing ? 'lyricsEditor.timingHint' : 'lyricsEditor.hint')}</Text>
         )}
 
-        <View style={styles.transport}>
+        <Glass style={styles.transport}>
           <Pressable
             disabled={otherSong}
             onPress={() => {
@@ -330,14 +336,14 @@ export default function LyricsEditor() {
             style={[styles.play, { backgroundColor: accent }, otherSong && { opacity: 0.4 }]}
             accessibilityLabel={playing ? t('player.pause') : t('player.play')}
           >
-            <Symbol name={playing ? 'pause.fill' : 'play.fill'} fallback={playing ? 'pause' : 'play'} size={18} color={colors.bg} />
+            <Symbol name={playing ? 'pause.fill' : 'play.fill'} fallback={playing ? 'pause' : 'play'} size={18} color="#fff" />
           </Pressable>
           <Text style={styles.clock}>{stamp(otherSong ? 0 : position)}</Text>
           <View style={{ flex: 1 }} />
           <Text style={styles.shiftLabel}>{t('lyricsEditor.wholeSong')}</Text>
           <SmallButton label="-0.5" onPress={() => shiftAll(-0.5)} />
           <SmallButton label="+0.5" onPress={() => shiftAll(0.5)} />
-        </View>
+        </Glass>
 
         {error ? (
           <Text style={[styles.warning, { marginTop: 24 }]}>{error}</Text>
@@ -365,51 +371,69 @@ export default function LyricsEditor() {
                 return (
                   <ReanimatedSwipeable
                     friction={1.6}
-                    rightThreshold={64}
+                    rightThreshold={SWIPE_ACTION_WIDTH / 2}
                     overshootRight={false}
                     hitSlop={{ left: -24 }}
-                    renderRightActions={() => (
-                      <View style={styles.deleteAction}>
-                        <Symbol name="trash" fallback="trash" size={20} color="#fff" />
-                      </View>
+                    containerStyle={[
+                      styles.rowShell,
+                      index === 0 && styles.rowFirst,
+                      index === lines.length - 1 && styles.rowLast,
+                    ]}
+                    renderRightActions={(_, translation, row) => (
+                      <SwipeReveal translation={translation} side="right" color={colors.danger}>
+                        <Pressable
+                          onPress={() => {
+                            row.close();
+                            removeLine(index);
+                          }}
+                          style={styles.deleteAction}
+                          accessibilityLabel={t('lyricsEditor.deleteLine')}
+                        >
+                          <Symbol name="trash.fill" fallback="trash" size={18} color="#fff" />
+                          <Text style={styles.deleteText}>{t('lyricsEditor.delete')}</Text>
+                        </Pressable>
+                      </SwipeReveal>
                     )}
-                    onSwipeableWillOpen={() => removeLine(index)}
                   >
                     <Pressable
                       onPress={() => setSelected(index)}
                       onLongPress={() => lineMenu(index)}
-                      style={[styles.line, active && { backgroundColor: withAlpha(accent, 0.12), borderColor: withAlpha(accent, 0.5) }]}
+                      style={[styles.line, index > 0 && styles.lineBorder, active && { backgroundColor: withAlpha(accent, 0.16) }]}
                     >
-                      <View style={styles.lineTop}>
-                        <Pressable
-                          disabled={item.time === null || otherSong}
-                          onPress={() => item.time !== null && usePlayer.getState().seek(item.time)}
-                          hitSlop={6}
-                        >
-                          <Text style={[styles.time, index === current && { color: accent }, item.time === null && { color: colors.warning }]}>
-                            {item.time === null ? '--:--.--' : stamp(item.time)}
-                          </Text>
-                        </Pressable>
-                        <View style={{ flex: 1 }} />
-                        <IconButton symbol="minus" fallback="remove" label="-0.1" onPress={() => nudge(index, -0.1)} />
-                        <IconButton symbol="plus" fallback="add" label="+0.1" onPress={() => nudge(index, 0.1)} />
-                        <IconButton
-                          symbol="clock"
-                          fallback="time-outline"
-                          label={t('lyricsEditor.setNow')}
-                          color={otherSong ? colors.textTertiary : accent}
-                          onPress={() => setNow(index)}
-                        />
-                      </View>
+                      <Pressable
+                        disabled={item.time === null || otherSong}
+                        onPress={() => item.time !== null && usePlayer.getState().seek(item.time)}
+                        hitSlop={6}
+                        style={styles.timeBox}
+                      >
+                        <Text style={[styles.time, index === current && { color: accent }, item.time === null && { color: colors.warning }]}>
+                          {item.time === null ? '--:--.--' : stamp(item.time)}
+                        </Text>
+                      </Pressable>
                       <TextInput
                         value={item.text}
                         onChangeText={(text) => update(lines.map((line, i) => (i === index ? { ...line, text } : line)))}
                         onFocus={() => setSelected(index)}
                         placeholder={t('lyricsEditor.instrumental')}
                         placeholderTextColor={colors.textTertiary}
-                        style={[styles.text, index === current && { color: colors.text }]}
-                        multiline={false}
+                        style={[styles.text, (index === current || active) && { color: colors.text }]}
+                        multiline
+                        scrollEnabled={false}
+                        blurOnSubmit
                       />
+                      {active ? (
+                        <View style={styles.lineControls}>
+                          <IconButton symbol="minus" fallback="remove" label="-0.1" onPress={() => nudge(index, -0.1)} />
+                          <IconButton symbol="plus" fallback="add" label="+0.1" onPress={() => nudge(index, 0.1)} />
+                          <IconButton
+                            symbol="clock"
+                            fallback="time-outline"
+                            label={t('lyricsEditor.setNow')}
+                            color={otherSong ? colors.textTertiary : accent}
+                            onPress={() => setNow(index)}
+                          />
+                        </View>
+                      ) : null}
                     </Pressable>
                   </ReanimatedSwipeable>
                 );
@@ -516,11 +540,9 @@ function SearchPanel({ id, onClose, onPick }: { id: string; onClose: () => void;
     <View style={[StyleSheet.absoluteFill, styles.panel]}>
       <Backdrop />
       <View style={styles.header}>
-        <Pressable onPress={onClose} hitSlop={10}>
-          <Text style={styles.headerButton}>{t('common.cancel')}</Text>
-        </Pressable>
+        <CircleButton symbol="xmark" fallback="close" label={t('common.cancel')} onPress={onClose} />
         <Text style={[styles.title, { flex: 1, textAlign: 'center' }]}>{t('lyricsEditor.searchTitle')}</Text>
-        <View style={{ width: 60 }} />
+        <View style={{ width: 40 }} />
       </View>
       <TextInput
         value={query}
@@ -541,8 +563,9 @@ function SearchPanel({ id, onClose, onPick }: { id: string; onClose: () => void;
           data={results}
           keyExtractor={(item) => String(item.id)}
           keyboardDismissMode="on-drag"
+          style={styles.resultsList}
           contentContainerStyle={{ paddingBottom: 40 }}
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const gap = duration && item.duration ? Math.round(item.duration - duration) : null;
             const preview = (item.synced ?? item.plain ?? '')
               .split('\n')
@@ -553,7 +576,13 @@ function SearchPanel({ id, onClose, onPick }: { id: string; onClose: () => void;
             return (
               <Pressable
                 onPress={() => onPick(item.synced ?? item.plain ?? '')}
-                style={({ pressed }) => [styles.result, pressed && { backgroundColor: 'rgba(255,255,255,0.06)' }]}
+                style={({ pressed }) => [
+                  styles.result,
+                  index > 0 && styles.resultBorder,
+                  index === 0 && styles.rowFirst,
+                  index === results.length - 1 && styles.rowLast,
+                  pressed && { backgroundColor: 'rgba(255,255,255,0.08)' },
+                ]}
               >
                 <View style={styles.resultTop}>
                   <Text style={styles.resultTitle} numberOfLines={1}>
@@ -585,19 +614,14 @@ function SearchPanel({ id, onClose, onPick }: { id: string; onClose: () => void;
 /** Pasted lyrics: an `.lrc` keeps its times, plain text becomes untimed lines for timing mode. */
 function PastePanel({ onClose, onUse }: { onClose: () => void; onUse: (content: string) => void }) {
   const { t } = useTranslation();
-  const { accent } = useAccent();
   const [text, setText] = useState('');
   return (
     <View style={[StyleSheet.absoluteFill, styles.panel]}>
       <Backdrop />
       <View style={styles.header}>
-        <Pressable onPress={onClose} hitSlop={10}>
-          <Text style={styles.headerButton}>{t('common.cancel')}</Text>
-        </Pressable>
+        <CircleButton symbol="xmark" fallback="close" label={t('common.cancel')} onPress={onClose} />
         <Text style={[styles.title, { flex: 1, textAlign: 'center' }]}>{t('lyricsEditor.pasteTitle')}</Text>
-        <Pressable onPress={() => onUse(text)} disabled={!text.trim()} hitSlop={10}>
-          <Text style={[styles.headerButton, { color: accent, fontWeight: '700' }, !text.trim() && { opacity: 0.4 }]}>{t('lyricsEditor.use')}</Text>
-        </Pressable>
+        <CircleButton symbol="checkmark" fallback="checkmark" label={t('lyricsEditor.use')} filled={!!text.trim()} disabled={!text.trim()} onPress={() => onUse(text)} />
       </View>
       <Text style={styles.hint}>{t('lyricsEditor.pasteHint')}</Text>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }} keyboardVerticalOffset={40}>
@@ -634,20 +658,45 @@ function ToolButton({
 }) {
   const { accent } = useAccent();
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [
-        styles.toolWide,
-        active && { backgroundColor: withAlpha(accent, 0.25), borderColor: accent },
-        disabled && { opacity: 0.4 },
-        pressed && { opacity: 0.6 },
-      ]}
-    >
-      <Symbol name={symbol} fallback={fallback} size={15} color={active ? accent : colors.text} />
-      <Text style={[styles.toolText, active && { color: accent }]} numberOfLines={1}>
-        {label}
-      </Text>
+    <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [{ flex: 1 }, disabled && { opacity: 0.4 }, pressed && { opacity: 0.6 }]}>
+      <Glass style={[styles.toolWide, active && { borderColor: accent, backgroundColor: withAlpha(accent, 0.2) }]}>
+        <Symbol name={symbol} fallback={fallback} size={15} color={active ? accent : colors.text} />
+        <Text style={[styles.toolText, active && { color: accent }]} numberOfLines={1}>
+          {label}
+        </Text>
+      </Glass>
+    </Pressable>
+  );
+}
+
+/** Round glass button of the header (close, save), like iOS 26 sheets. */
+function CircleButton({
+  symbol,
+  fallback,
+  label,
+  onPress,
+  disabled,
+  filled,
+}: {
+  symbol: React.ComponentProps<typeof Symbol>['name'];
+  fallback: React.ComponentProps<typeof Symbol>['fallback'];
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  filled?: boolean;
+}) {
+  const { accent } = useAccent();
+  return (
+    <Pressable onPress={onPress} disabled={disabled} hitSlop={6} accessibilityRole="button" accessibilityLabel={label}>
+      {filled ? (
+        <View style={[styles.circle, { backgroundColor: accent }]}>
+          <Symbol name={symbol} fallback={fallback} size={17} color="#fff" />
+        </View>
+      ) : (
+        <Glass style={[styles.circle, disabled && { opacity: 0.45 }]}>
+          <Symbol name={symbol} fallback={fallback} size={17} color={colors.text} />
+        </Glass>
+      )}
     </Pressable>
   );
 }
@@ -681,59 +730,81 @@ function IconButton({
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 8 },
-  headerButton: { color: colors.text, fontSize: 17 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10 },
+  circle: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   title: { color: colors.text, fontSize: 17, fontWeight: '700' },
   subtitle: { color: colors.textSecondary, fontSize: 13, marginTop: 1 },
-  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 2, paddingBottom: 4 },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingBottom: 4 },
   toolWide: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: 'transparent',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    height: 36,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairline,
+    overflow: 'hidden',
   },
-  tool: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.08)' },
+  toolMenu: { width: 36, height: 36 },
+  tool: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline },
   toolText: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  hint: { color: colors.textSecondary, fontSize: 14, lineHeight: 19, paddingHorizontal: 18, paddingVertical: 6 },
-  warning: { color: colors.warning, fontSize: 14, lineHeight: 19, paddingHorizontal: 18, paddingVertical: 6 },
-  transport: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 10 },
+  hint: { color: colors.textSecondary, fontSize: 13, lineHeight: 18, paddingHorizontal: 20, paddingVertical: 6 },
+  warning: { color: colors.warning, fontSize: 13, lineHeight: 18, paddingHorizontal: 20, paddingVertical: 6 },
+  transport: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: 28,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairline,
+  },
   play: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   clock: { color: colors.text, fontSize: 17, fontVariant: ['tabular-nums'], fontWeight: '600' },
   shiftLabel: { color: colors.textSecondary, fontSize: 13 },
-  small: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.08)' },
+  small: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.1)' },
   smallText: { color: colors.text, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
-  line: { marginHorizontal: 12, marginVertical: 3, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
-  lineTop: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  time: { color: colors.textSecondary, fontSize: 14, fontVariant: ['tabular-nums'], fontWeight: '600' },
-  icon: { width: 34, height: 30, alignItems: 'center', justifyContent: 'center' },
-  text: { color: colors.textSecondary, fontSize: 17, fontWeight: '600', paddingVertical: 4 },
-  deleteAction: { width: 80, marginVertical: 3, marginRight: 12, borderRadius: 14, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
+  // Inset grouped list, like iOS Settings: one rounded group, hairlines between lines.
+  rowShell: { marginHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.06)', overflow: 'hidden' },
+  rowFirst: { borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  rowLast: { borderBottomLeftRadius: 16, borderBottomRightRadius: 16 },
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingLeft: 14, paddingRight: 10, paddingVertical: 10, columnGap: 12 },
+  lineBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline },
+  timeBox: { width: 70 },
+  time: { color: colors.textSecondary, fontSize: 13, fontVariant: ['tabular-nums'], fontWeight: '600' },
+  text: { flex: 1, color: colors.textSecondary, fontSize: 16, fontWeight: '500', paddingVertical: 2 },
+  lineControls: { flexBasis: '100%', flexDirection: 'row', justifyContent: 'flex-end', gap: 6, marginTop: 8 },
+  icon: { width: 36, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.1)' },
+  deleteAction: { flex: 1, alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', gap: 3 },
+  deleteText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   emptyBox: { alignItems: 'center', gap: 12, marginTop: 24 },
   emptyButton: { paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20 },
-  emptyButtonText: { color: colors.bg, fontSize: 15, fontWeight: '700' },
-  timingBar: { position: 'absolute', left: 12, right: 12, bottom: 24, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  timingSide: { width: 52, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(40,40,50,0.92)' },
-  timingTap: { flex: 1, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  timingTapText: { color: colors.bg, fontSize: 16, fontWeight: '700' },
-  timingTapHint: { color: colors.bg, fontSize: 12, opacity: 0.75, marginTop: 2 },
+  emptyButtonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  timingBar: { position: 'absolute', left: 16, right: 16, bottom: 24, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  timingSide: { width: 56, height: 64, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(36,36,46,0.92)', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.hairline },
+  timingTap: { flex: 1, height: 64, borderRadius: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  timingTapText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  timingTapHint: { color: '#fff', fontSize: 12, opacity: 0.8, marginTop: 2 },
   panel: { zIndex: 10 },
   searchInput: {
     marginHorizontal: 16,
     marginVertical: 8,
     paddingHorizontal: 14,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 20,
     backgroundColor: 'rgba(255,255,255,0.08)',
     color: colors.text,
     fontSize: 16,
   },
-  result: { paddingHorizontal: 18, paddingVertical: 10, gap: 3 },
+  resultsList: { flex: 1 },
+  result: { marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 11, gap: 3, backgroundColor: 'rgba(255,255,255,0.06)' },
+  resultBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.hairline },
   resultTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   resultTitle: { flex: 1, color: colors.text, fontSize: 16, fontWeight: '600' },
   resultMeta: { color: colors.textSecondary, fontSize: 13 },
@@ -743,7 +814,7 @@ const styles = StyleSheet.create({
     flex: 1,
     margin: 16,
     padding: 14,
-    borderRadius: 14,
+    borderRadius: 16,
     backgroundColor: 'rgba(255,255,255,0.06)',
     color: colors.text,
     fontSize: 16,

@@ -1,20 +1,23 @@
 import { Stack } from 'expo-router';
+import { useBackdropStyle } from '@/components/ui';
 import { colors } from '@/lib/theme';
 
-/** Settings modal: the home lists the pages, which are pushed with the native back button. */
+/**
+ * Settings modal: the home lists the pages, which are pushed with the native back button. The backdrop is the
+ * screens' content style, so each page's scroll view stays its first child: iOS then insets it under the
+ * header and blurs what scrolls beneath it.
+ */
 export default function SettingsLayout() {
+  const backdrop = useBackdropStyle();
   return (
     <Stack
       screenOptions={{
         headerTransparent: true,
-        headerLargeTitle: true,
-        headerLargeTitleShadowVisible: false,
         headerShadowVisible: false,
         headerTintColor: colors.text,
         headerTitleStyle: { color: colors.text },
-        headerLargeTitleStyle: { color: colors.text },
         headerBackButtonDisplayMode: 'minimal',
-        contentStyle: { backgroundColor: colors.bg },
+        contentStyle: backdrop,
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />
