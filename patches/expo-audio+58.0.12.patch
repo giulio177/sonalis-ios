@@ -14,7 +14,7 @@ index 6d26c72..f60ea6f 100644
          playlist.clear()
        }
 diff --git a/node_modules/expo-audio/ios/AudioPlaylist.swift b/node_modules/expo-audio/ios/AudioPlaylist.swift
-index 38e158f..ba598b1 100644
+index 38e158f..a3dfce0 100644
 --- a/node_modules/expo-audio/ios/AudioPlaylist.swift
 +++ b/node_modules/expo-audio/ios/AudioPlaylist.swift
 @@ -5,6 +5,7 @@ import Combine
@@ -42,7 +42,30 @@ index 38e158f..ba598b1 100644
          if let self {
            self.updateStatus(with: ["currentTime": self.currentTime])
          }
-@@ -196,6 +198,44 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -179,6 +181,22 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+       return
+     }
+ 
++    // After the current song ("Play next", "Add to queue"): put the item into the queue in place. Rebuilding the
++    // queue from the current song replaced its item, so it stopped and started over.
++    if ref.currentItem != nil && index > currentTrackIndex {
++      let current = currentTrackIndex
++      sources.insert(source, at: index)
++      let item = AudioUtils.createAVPlayerItem(from: source)
++      playerItems.insert(item, at: index)
++      if let item {
++        let queued = ref.items()
++        let previous = (current..<index).reversed().compactMap { playerItems[$0] }.first { candidate in queued.contains { $0 === candidate } }
++        ref.insert(item, after: previous)
++      }
++      updateStatus(with: ["trackCount": trackCount])
++      return
++    }
++
+     let wasPlaying = isPlaying
+     let resumeIndex: Int
+     if ref.currentItem != nil {
+@@ -196,6 +214,44 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
      updateStatus(with: ["trackCount": trackCount])
    }
  
@@ -87,7 +110,25 @@ index 38e158f..ba598b1 100644
    func remove(at index: Int) {
      guard validIndex(index) else {
        return
-@@ -331,6 +371,8 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -213,12 +269,12 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+         play(at: currentRate)
+       }
+     } else if index < current {
+-      let resumeIndex = current - 1
+-      previousTrackIndex = resumeIndex
+-      rebuildPlaylist(startingAt: resumeIndex)
+-      if wasPlaying {
+-        play(at: currentRate)
++      // An entry already played is no longer in the native queue: drop it without touching the current song
++      // (rebuilding replaced the current item, so it started over).
++      if index < playerItems.count {
++        playerItems.remove(at: index)
+       }
++      previousTrackIndex = current - 1
+     } else if index < playerItems.count {
+       if let item = playerItems[index] {
+         ref.remove(item)
+@@ -331,6 +387,8 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
          }
          if status == .readyToPlay {
            self.updateStatus(with: ["isLoaded": true])
@@ -96,7 +137,7 @@ index 38e158f..ba598b1 100644
          }
        }
        .store(in: &cancellables)
-@@ -351,7 +393,32 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -351,7 +409,32 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
        .store(in: &cancellables)
    }
  
@@ -129,7 +170,7 @@ index 38e158f..ba598b1 100644
      endObserver = NotificationCenter.default.addObserver(
        forName: .AVPlayerItemDidPlayToEndTime,
        object: nil,
-@@ -424,6 +491,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -424,6 +507,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
      if let endObserver {
        NotificationCenter.default.removeObserver(endObserver)
      }
