@@ -16,23 +16,26 @@ import {
 } from 'react-native';
 import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Cover } from '@/components/Cover';
-import { Menu, showActionSheet, type MenuItem } from '@/components/Menu';
+import { Cover, coverCandidateUrls } from '@/components/Cover';
+import { ContextMenu, Menu, showActionSheet, type MenuItem } from '@/components/Menu';
 import { SwipeArea } from '@/components/SwipeArea';
 import { trackMenuItems } from '@/components/TrackRow';
 import { useTrackSwipe } from '@/components/useTrackSwipe';
 import { Symbol } from '@/components/Symbol';
 import { Backdrop } from '@/components/ui';
+import { albumCoverPath, authHeaders } from '@/lib/api';
 import { useArtworkColor } from '@/lib/artworkColor';
 import { useAuth } from '@/lib/auth';
 import { formatTime } from '@/lib/format';
 import { tap } from '@/lib/haptics';
 import { parseLrc, useLyrics, type LyricLine } from '@/lib/lyrics';
-import { useOffline } from '@/lib/offline';
+import { localCoverUri, useOffline } from '@/lib/offline';
 import { playHere, useConnect } from '@/lib/connect';
-import { usePlayer, useCurrentItem, type QueueItem } from '@/lib/player';
+import { useCurrentItem, useLocalHistory, usePlayer, type QueueItem } from '@/lib/player';
 import { useSleepTimer } from '@/lib/sleepTimer';
 import { colors, useAccent, withAlpha } from '@/lib/theme';
+import type { LibraryTrack } from '@/lib/types';
+import { useApi } from '@/lib/useApi';
 import { RoutePickerView, ScrubberView, SystemVolumeView } from '../../modules/system-audio';
 
 type Panel = 'cover' | 'lyrics' | 'queue';
@@ -365,14 +368,138 @@ function LyricDots({ line, active, position }: { line: LyricLine; active: boolea
   );
 }
 
-/** Up next, with shuffle and repeat on top (like Apple Music's queue). */
+type HistoryPlay = {
+  id: number;
+  track_id: string;
+  title: string;
+  artist: string;
+  album: string;
+  source: string;
+  duration: number;
+  cover_url: string;
+};
+
+type QueueListRow =
+  | { kind: 'header'; key: string; title: string }
+  | { kind: 'history'; key: string; track: LibraryTrack; coverLocal: string | null; coverFallback: string | null; queueIndex?: number }
+  | { kind: 'upcoming'; key: string; item: QueueItem; queueIndex: number }
+  | { kind: 'empty'; key: string };
+
+const QUEUE_HEADER_H = 34;
+const QUEUE_ROW_H = 56;
+const HISTORY_JELLYFIN_ID = /^[0-9a-f]{32}$/;
+
+/**
+ * Apple Music style queue: opens anchored on "Up Next", with hybrid History (played songs from the current
+ * queue plus older recent plays from server/local history) sitting directly above it when scrolled up.
+ */
 function QueuePanel() {
   const { t } = useTranslation();
   const queue = usePlayer((s) => s.queue);
   const index = usePlayer((s) => s.index);
   const shuffle = usePlayer((s) => s.shuffle);
   const repeat = usePlayer((s) => s.repeat);
-  const upcoming = queue.slice(index + 1);
+  const offlineTracks = useOffline((s) => s.tracks);
+  const localHistory = useLocalHistory((s) => s.entries);
+  const unreachable = useAuth((s) => s.unreachable);
+  const isGuest = useAuth((s) => !!s.user?.is_guest);
+  const serverPlays = useApi<HistoryPlay[]>(unreachable || isGuest ? null : '/api/history/plays', { limit: 40 });
+  const listRef = useRef<FlatList<QueueListRow>>(null);
+  const userScrolled = useRef(false);
+
+  const upcoming = useMemo(() => queue.slice(index + 1), [queue, index]);
+  const currentId = queue[index]?.id;
+
+  // Build hybrid history (oldest -> newest so the most recent track sits right above "Up Next").
+  const historyRows = useMemo<Extract<QueueListRow, { kind: 'history' }>[]>(() => {
+    const queuePlayed: Extract<QueueListRow, { kind: 'history' }>[] = [];
+    for (let i = 0; i < index; i++) {
+      const q = queue[i];
+      if (!q || q.kind !== 'library' || !q.library) continue;
+      queuePlayed.push({
+        kind: 'history',
+        key: `qh-${q.key}`,
+        track: q.library,
+        coverLocal: q.coverLocal,
+        coverFallback: q.coverFallback ?? albumCoverPath(q.albumId),
+        queueIndex: i,
+      });
+    }
+
+    // Collect older plays (newest first), skipping the currently playing track and consecutive repeats.
+    const olderNewestFirst: Extract<QueueListRow, { kind: 'history' }>[] = [];
+    const firstQueueId = queuePlayed[0]?.track.id;
+    let lastAddedId = firstQueueId ?? currentId ?? null;
+    const seenOlder = new Set<string>(queuePlayed.map((r) => r.track.id));
+    if (currentId) seenOlder.add(currentId);
+
+    const addOlder = (track: LibraryTrack, key: string) => {
+      if (olderNewestFirst.length + queuePlayed.length >= 25) return;
+      if (track.id === lastAddedId || seenOlder.has(track.id)) return;
+      seenOlder.add(track.id);
+      lastAddedId = track.id;
+      const off = offlineTracks[track.id];
+      olderNewestFirst.push({
+        kind: 'history',
+        key,
+        track,
+        coverLocal: off ? localCoverUri(off) : null,
+        coverFallback: albumCoverPath(track.album_id),
+      });
+    };
+
+    for (const entry of localHistory) {
+      addOlder(entry.track, `lh-${entry.key}`);
+    }
+    for (const play of serverPlays.data ?? []) {
+      if (play.source === 'preview' || !HISTORY_JELLYFIN_ID.test(play.track_id)) continue;
+      addOlder(
+        {
+          id: play.track_id,
+          title: play.title,
+          artist: play.artist,
+          album: play.album,
+          duration_sec: play.duration,
+          stream_url: `/api/jellyfin/stream/${play.track_id}`,
+          cover_url: play.cover_url || `/api/jellyfin/image/${play.track_id}`,
+        },
+        `sh-${play.id}`,
+      );
+    }
+
+    return [...olderNewestFirst.reverse(), ...queuePlayed];
+  }, [queue, index, currentId, localHistory, serverPlays.data, offlineTracks]);
+
+  const rows = useMemo<QueueListRow[]>(() => {
+    const out: QueueListRow[] = [];
+    if (historyRows.length) {
+      out.push({ kind: 'header', key: 'h-history', title: t('player.history') });
+      out.push(...historyRows);
+    }
+    out.push({ kind: 'header', key: 'h-upnext', title: t('player.queue') });
+    if (upcoming.length) {
+      for (let i = 0; i < upcoming.length; i++) {
+        out.push({ kind: 'upcoming', key: upcoming[i].key, item: upcoming[i], queueIndex: index + 1 + i });
+      }
+    } else {
+      out.push({ kind: 'empty', key: 'e-upnext' });
+    }
+    return out;
+  }, [historyRows, upcoming, index, t]);
+
+  const upNextOffset = historyRows.length > 0 ? QUEUE_HEADER_H + historyRows.length * QUEUE_ROW_H : 0;
+
+  // Keep the list anchored on "Up Next" on open (and when server history loads), until the user scrolls.
+  useEffect(() => {
+    if (userScrolled.current) return;
+    const frame = requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ offset: upNextOffset, animated: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [upNextOffset]);
+
+  const rowHeight = (row: QueueListRow) => (row.kind === 'header' ? QUEUE_HEADER_H : QUEUE_ROW_H);
+
   return (
     <View style={styles.panel}>
       <View style={styles.pills}>
@@ -382,9 +509,9 @@ function QueuePanel() {
           active={shuffle}
           label={t('player.shuffle')}
           onPress={() => {
-          tap();
-          usePlayer.getState().toggleShuffle();
-        }}
+            tap();
+            usePlayer.getState().toggleShuffle();
+          }}
         />
         <Pill
           symbol={repeat === 'single' ? 'repeat.1' : 'repeat'}
@@ -392,33 +519,86 @@ function QueuePanel() {
           active={repeat !== 'none'}
           label={t('player.repeat')}
           onPress={() => {
-          tap();
-          usePlayer.getState().cycleRepeat();
-        }}
+            tap();
+            usePlayer.getState().cycleRepeat();
+          }}
         />
       </View>
       <FlatList
-        data={upcoming}
-        keyExtractor={(q) => q.key}
+        ref={listRef}
+        data={rows}
+        keyExtractor={(r) => r.key}
         showsVerticalScrollIndicator={false}
-        ListHeaderComponent={upcoming.length ? <Text style={styles.queueTitle}>{t('player.queue')}</Text> : undefined}
-        ListEmptyComponent={<Text style={styles.empty}>{t('player.queueEmpty')}</Text>}
-        renderItem={({ item: q, index: i }) => (
-          <Pressable onPress={() => usePlayer.getState().skipTo(index + 1 + i)} style={styles.queueRow}>
-            <Cover path={q.cover} local={q.coverLocal} fallback={q.coverFallback} size={44} />
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={styles.queueSong}>
-                {q.title}
-              </Text>
-              <Text numberOfLines={1} style={styles.queueArtist}>
-                {q.artist}
-              </Text>
-            </View>
-            <Pressable onPress={() => usePlayer.getState().removeAt(index + 1 + i)} hitSlop={10} accessibilityLabel={t('player.remove')}>
-              <Symbol name="minus.circle" fallback="remove-circle-outline" size={20} color={colors.textSecondary} />
+        onScrollBeginDrag={() => {
+          userScrolled.current = true;
+        }}
+        getItemLayout={(_, i) => {
+          let offset = 0;
+          for (let j = 0; j < i; j++) offset += rowHeight(rows[j]);
+          return { length: rowHeight(rows[i]), offset, index: i };
+        }}
+        contentContainerStyle={{ paddingBottom: 16 }}
+        renderItem={({ item: row }) => {
+          if (row.kind === 'header') {
+            return (
+              <View style={styles.queueHeader}>
+                <Text style={styles.queueTitle}>{row.title}</Text>
+              </View>
+            );
+          }
+          if (row.kind === 'empty') {
+            return (
+              <View style={styles.queueRow}>
+                <Text style={styles.queueEmptyInline}>{t('player.queueEmpty')}</Text>
+              </View>
+            );
+          }
+          if (row.kind === 'history') {
+            const playRow = () => {
+              tap();
+              if (row.queueIndex !== undefined) usePlayer.getState().skipTo(row.queueIndex);
+              else usePlayer.getState().playTracks([row.track]);
+            };
+            return (
+              <ContextMenu
+                items={trackMenuItems(row.track, t, { navigate: goTo })}
+                previewTitle={row.track.title}
+                previewSubtitle={row.track.artist}
+                previewImages={coverCandidateUrls(row.track.cover_url, row.coverLocal, row.coverFallback)}
+                previewHeaders={authHeaders()}
+                onPreviewPress={playRow}
+              >
+                <Pressable onPress={playRow} style={[styles.queueRow, { opacity: 0.78 }]}>
+                  <Cover path={row.track.cover_url} local={row.coverLocal} fallback={row.coverFallback} size={44} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text numberOfLines={1} style={styles.queueSong}>
+                      {row.track.title}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.queueArtist}>
+                      {row.track.artist}
+                    </Text>
+                  </View>
+                </Pressable>
+              </ContextMenu>
+            );
+          }
+          return (
+            <Pressable onPress={() => usePlayer.getState().skipTo(row.queueIndex)} style={styles.queueRow}>
+              <Cover path={row.item.cover} local={row.item.coverLocal} fallback={row.item.coverFallback} size={44} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={styles.queueSong}>
+                  {row.item.title}
+                </Text>
+                <Text numberOfLines={1} style={styles.queueArtist}>
+                  {row.item.artist}
+                </Text>
+              </View>
+              <Pressable onPress={() => usePlayer.getState().removeAt(row.queueIndex)} hitSlop={10} accessibilityLabel={t('player.remove')}>
+                <Symbol name="minus.circle" fallback="remove-circle-outline" size={20} color={colors.textSecondary} />
+              </Pressable>
             </Pressable>
-          </Pressable>
-        )}
+          );
+        }}
       />
     </View>
   );
@@ -705,8 +885,10 @@ const styles = StyleSheet.create({
   dot: { position: 'absolute', width: 13, height: 13, borderRadius: 6.5, backgroundColor: 'rgba(255,255,255,0.22)' },
   dotFill: { backgroundColor: '#fff', shadowColor: '#fff', shadowOpacity: 0.8, shadowRadius: 7, shadowOffset: { width: 0, height: 0 } },
   lyricLine: { color: 'rgba(255,255,255,0.55)', fontSize: 26, fontWeight: '800', lineHeight: 34, paddingVertical: 8 },
-  queueTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginBottom: 6, marginTop: 4 },
-  queueRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 6 },
+  queueHeader: { height: QUEUE_HEADER_H, justifyContent: 'flex-end', paddingBottom: 6 },
+  queueTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
+  queueRow: { height: QUEUE_ROW_H, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  queueEmptyInline: { color: colors.textSecondary, fontSize: 15 },
   queueSong: { color: colors.text, fontSize: 15, fontWeight: '500' },
   queueArtist: { color: colors.textSecondary, fontSize: 13 },
 });

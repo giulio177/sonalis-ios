@@ -94,7 +94,7 @@ export function SettingsHome() {
             <Pressable
               key={page.id}
               onPress={() => router.push(`/settings/${page.id}`)}
-              style={({ pressed }) => [styles.row, i < pages.length - 1 && styles.rowBorder, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.row, (i < pages.length - 1 || (signedIn && !unreachable)) && styles.rowBorder, pressed && styles.pressed]}
             >
               <View style={[styles.navIcon, { backgroundColor: page.color }]}>
                 <Symbol name={page.icon} fallback={page.fallback} size={17} color="#fff" />
@@ -103,6 +103,21 @@ export function SettingsHome() {
               <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
             </Pressable>
           ))}
+          {signedIn && !unreachable ? (
+            <Pressable
+              onPress={() => {
+                router.back();
+                setTimeout(() => router.push('/stats'), 250);
+              }}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={[styles.navIcon, { backgroundColor: '#5E5CE6' }]}>
+                <Symbol name="chart.bar.fill" fallback="stats-chart" size={17} color="#fff" />
+              </View>
+              <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t('stats.title')}</Text>
+              <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+            </Pressable>
+          ) : null}
         </Glass>
 
         <Section title={t('settings.help')}>

@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { router, Stack } from 'expo-router';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -5,16 +6,19 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View
 import { CatalogRow } from '@/components/CatalogRow';
 import { Cover, coverCandidateUrls } from '@/components/Cover';
 import { ContextMenu } from '@/components/Menu';
+import { Symbol } from '@/components/Symbol';
 import { trackMenuItems } from '@/components/TrackRow';
 import { TabHeader, TopFade } from '@/components/TabHeader';
-import { Loading, OfflineState } from '@/components/ui';
+import { Glass, Loading, OfflineState } from '@/components/ui';
 import { albumCoverPath, authHeaders } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { tap } from '@/lib/haptics';
 import { localCoverUri, useOffline } from '@/lib/offline';
 import { usePlayer } from '@/lib/player';
 import { byLastPlayed, usePlaylists } from '@/lib/playlists';
 import { useRequests } from '@/lib/requests';
-import { colors } from '@/lib/theme';
+import { formatMinutes, wrappedSpotlightYear, type ListeningStats } from '@/lib/stats';
+import { colors, useAccent, withAlpha } from '@/lib/theme';
 import type { CatalogTrack, LibraryTrack, Playlist } from '@/lib/types';
 import { useApi } from '@/lib/useApi';
 
@@ -35,9 +39,14 @@ const TILE = 148;
 
 export default function Home() {
   const { t } = useTranslation();
+  const { accent } = useAccent();
   const unreachable = useAuth((s) => s.unreachable);
   const isGuest = useAuth((s) => !!s.user?.is_guest);
+  const tzOffset = useMemo(() => new Date().getTimezoneOffset(), []);
+  const spotlightYear = useMemo(() => wrappedSpotlightYear(), []);
+  const statsQuery = useMemo(() => ({ period: 'month', tz_offset: tzOffset }), [tzOffset]);
   const plays = useApi<Play[]>(unreachable || isGuest ? null : '/api/history/plays', { limit: 60 });
+  const monthStats = useApi<ListeningStats>(unreachable || isGuest ? null : '/api/stats/listening', statsQuery);
   const playlists = useApi<Playlist[]>(unreachable || isGuest ? null : '/api/jellyfin/playlists');
   const picks = useApi<{ tracks: CatalogTrack[] }>(unreachable ? null : '/api/recommendations', { limit: 12 });
   const { jobs, request } = useRequests();
@@ -82,8 +91,11 @@ export default function Home() {
 
   const loading = plays.loading || playlists.loading || picks.loading;
   const refresh = async () => {
-    await Promise.all([plays.refresh(), playlists.refresh(), picks.refresh()]);
+    await Promise.all([plays.refresh(), monthStats.refresh(), playlists.refresh(), picks.refresh()]);
   };
+  const statsSummary = monthStats.data?.summary;
+  const topArtist = monthStats.data?.top_artists?.[0];
+  const hasStats = !!statsSummary && statsSummary.total_plays > 0;
 
   return (
     <View style={{ flex: 1 }}>
@@ -100,6 +112,32 @@ export default function Home() {
           </View>
         ) : null}
 
+        {!isGuest && spotlightYear && hasStats ? (
+          <Pressable
+            onPress={() => {
+              tap();
+              router.push({ pathname: '/wrapped', params: { period: 'year', year: String(spotlightYear) } });
+            }}
+            style={({ pressed }) => [styles.spotlightCard, pressed && { opacity: 0.85 }]}
+          >
+            <LinearGradient
+              colors={[withAlpha(accent, 0.45), withAlpha(accent, 0.14)]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.spotlightGradient}
+            >
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.spotlightKicker}>{t('stats.replayKicker')}</Text>
+                <Text style={styles.spotlightTitle}>{t('stats.yearEndTitle', { year: spotlightYear })}</Text>
+                <Text style={styles.spotlightSub}>{t('stats.replaySubtitle')}</Text>
+              </View>
+              <View style={[styles.spotlightPlay, { backgroundColor: accent }]}>
+                <Symbol name="play.fill" fallback="play" size={16} color="#fff" />
+              </View>
+            </LinearGradient>
+          </Pressable>
+        ) : null}
+
         {recent.length ? (
           <Shelf title={t('home.recent')}>
             <FlatList
@@ -113,6 +151,31 @@ export default function Home() {
               )}
             />
           </Shelf>
+        ) : null}
+
+        {!isGuest && hasStats ? (
+          <Pressable
+            onPress={() => {
+              tap();
+              router.push('/stats');
+            }}
+            style={({ pressed }) => [styles.statsCardWrap, pressed && { opacity: 0.8 }]}
+          >
+            <Glass style={styles.statsCard}>
+              <View style={[styles.statsIcon, { backgroundColor: withAlpha(accent, 0.22) }]}>
+                <Symbol name="chart.bar.fill" fallback="stats-chart" size={18} color={accent} />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.statsTitle}>{t('stats.homeCardTitle')}</Text>
+                <Text numberOfLines={1} style={styles.statsSub}>
+                  {topArtist
+                    ? t('stats.homeCardSummary', { time: formatMinutes(statsSummary.total_minutes, t), artist: topArtist.artist })
+                    : formatMinutes(statsSummary.total_minutes, t)}
+                </Text>
+              </View>
+              <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+            </Glass>
+          </Pressable>
         ) : null}
 
         {playlists.data?.length ? (
@@ -216,4 +279,15 @@ const styles = StyleSheet.create({
   tileTitle: { color: colors.text, fontSize: 14, fontWeight: '600', marginTop: 8 },
   tileSub: { color: colors.textSecondary, fontSize: 13, marginTop: 1 },
   empty: { color: colors.textSecondary, fontSize: 15, textAlign: 'center', padding: 32 },
+  spotlightCard: { marginHorizontal: 16, marginTop: 6, marginBottom: 6, borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.glassBorder },
+  spotlightGradient: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 14 },
+  spotlightKicker: { color: colors.textSecondary, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
+  spotlightTitle: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: 2 },
+  spotlightSub: { color: colors.textSecondary, fontSize: 13, marginTop: 2 },
+  spotlightPlay: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  statsCardWrap: { marginHorizontal: 16, marginTop: 18 },
+  statsCard: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 16 },
+  statsIcon: { width: 38, height: 38, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  statsTitle: { color: colors.text, fontSize: 15, fontWeight: '700' },
+  statsSub: { color: colors.textSecondary, fontSize: 13, marginTop: 1 },
 });

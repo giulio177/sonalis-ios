@@ -130,6 +130,13 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: colors.bg },
               }}
             />
+            <Stack.Screen
+              name="wrapped"
+              options={{
+                presentation: 'fullScreenModal',
+                contentStyle: { backgroundColor: colors.bg },
+              }}
+            />
           </Stack.Protected>
           <Stack.Protected guard={status === 'signedOut'}>
             <Stack.Screen name="login" options={{ animation: 'fade' }} />

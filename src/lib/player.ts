@@ -569,7 +569,107 @@ async function updateLockScreen() {
   }
 }
 
-// --- Listening history (best effort; skipped offline) ---------------------
+// --- Listening history (online + offline sync queue) -----------------------
+
+type PendingPlay = {
+  source: 'downloaded' | 'jellyfin';
+  track: { id: string; title: string; artist: string; album: string; duration: number; cover_url: string };
+  played_at: number;
+  listened: number;
+};
+
+export type LocalHistoryEntry = {
+  key: string;
+  track: LibraryTrack;
+  playedAt: number;
+};
+
+const pendingPlaysFile = new File(supportDir, 'pending-plays.json');
+let pendingPlays: PendingPlay[] | null = null;
+let flushingPending = false;
+
+function readPendingPlays(): PendingPlay[] {
+  if (pendingPlays !== null) return pendingPlays;
+  try {
+    if (pendingPlaysFile.exists) {
+      const parsed = JSON.parse(pendingPlaysFile.textSync());
+      if (Array.isArray(parsed)) {
+        pendingPlays = parsed;
+        return pendingPlays;
+      }
+    }
+  } catch {
+    // Corrupted queue file: start fresh.
+  }
+  pendingPlays = [];
+  return pendingPlays;
+}
+
+function writePendingPlays(list: PendingPlay[]) {
+  pendingPlays = list.slice(-200);
+  try {
+    if (!pendingPlays.length) {
+      if (pendingPlaysFile.exists) pendingPlaysFile.delete();
+      return;
+    }
+    if (!supportDir.exists) supportDir.create({ intermediates: true });
+    pendingPlaysFile.writeSync(JSON.stringify(pendingPlays));
+  } catch {
+    // Best effort.
+  }
+}
+
+function enqueuePendingPlay(entry: PendingPlay) {
+  const list = [...readPendingPlays()];
+  const existing = list.findIndex((p) => p.track.id === entry.track.id && Math.abs(p.played_at - entry.played_at) < 30);
+  if (existing >= 0) {
+    list[existing] = { ...list[existing], listened: Math.max(list[existing].listened, entry.listened) };
+  } else {
+    list.push(entry);
+  }
+  writePendingPlays(list);
+}
+
+/** Syncs offline listening history to the server once reachable again. */
+export async function flushPendingPlays() {
+  if (flushingPending) return;
+  const { status, unreachable, user } = useAuth.getState();
+  if (status !== 'signedIn' || unreachable || user?.is_guest) return;
+  const list = readPendingPlays();
+  if (!list.length) return;
+  flushingPending = true;
+  try {
+    const remaining: PendingPlay[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const entry = list[i];
+      try {
+        await api('/api/history/plays', {
+          method: 'POST',
+          body: { source: entry.source, track: entry.track, played_at: entry.played_at, listened: entry.listened },
+          timeoutMs: 6000,
+        });
+      } catch {
+        remaining.push(...list.slice(i));
+        break;
+      }
+    }
+    writePendingPlays(remaining);
+  } finally {
+    flushingPending = false;
+  }
+}
+
+/** Recent library plays on this iPhone (newest first), kept for the hybrid Queue History even offline. */
+export const useLocalHistory = create<{ entries: LocalHistoryEntry[] }>(() => ({ entries: [] }));
+
+function rememberLocalPlay(item: QueueItem) {
+  if (item.kind !== 'library' || !item.library) return;
+  const { entries } = useLocalHistory.getState();
+  if (entries[0]?.track.id === item.id && Date.now() - entries[0].playedAt < 30_000) return;
+  useLocalHistory.setState({
+    entries: [{ key: `lh-${Date.now()}-${item.id}`, track: item.library, playedAt: Date.now() }, ...entries].slice(0, 40),
+  });
+}
 
 const tracker = {
   playId: null as number | null,
@@ -577,6 +677,9 @@ const tracker = {
   lastTime: 0,
   lastSent: 0,
   duration: 0,
+  startedAt: 0,
+  currentSource: 'jellyfin' as 'preview' | 'downloaded' | 'jellyfin',
+  currentPayload: null as PendingPlay['track'] | null,
   tick(time: number, playing: boolean) {
     const delta = time - this.lastTime;
     // Count heard seconds only; seeks jump more than one update interval.
@@ -585,43 +688,77 @@ const tracker = {
     if (this.playId && this.listened - this.lastSent >= 15) this.flush();
   },
   flush() {
-    if (!this.playId || this.listened <= 0) return;
+    if (this.listened <= 0) return;
+    if (!this.playId) {
+      if (this.currentPayload && this.currentSource !== 'preview' && this.listened >= 15) {
+        enqueuePendingPlay({
+          source: this.currentSource,
+          track: this.currentPayload,
+          played_at: this.startedAt,
+          listened: Math.round(this.listened),
+        });
+      }
+      return;
+    }
     this.lastSent = this.listened;
     api(`/api/history/plays/${this.playId}/progress`, {
       method: 'POST',
       body: { listened: Math.round(this.listened), duration: Math.round(this.duration) },
-    }).catch(() => undefined);
+    }).catch(() => {
+      if (this.currentPayload && this.currentSource !== 'preview' && this.listened >= 15) {
+        enqueuePendingPlay({
+          source: this.currentSource,
+          track: this.currentPayload,
+          played_at: this.startedAt,
+          listened: Math.round(this.listened),
+        });
+      }
+    });
   },
   async start(item: QueueItem) {
     this.flush();
+    rememberLocalPlay(item);
     this.playId = null;
     this.listened = 0;
     this.lastSent = 0;
     this.lastTime = 0;
     this.duration = item.duration;
-    const source = item.kind === 'preview' ? 'preview' : useOffline.getState().tracks[item.id] ? 'downloaded' : 'jellyfin';
+    this.startedAt = Date.now() / 1000;
+    const source: 'preview' | 'downloaded' | 'jellyfin' =
+      item.kind === 'preview' ? 'preview' : useOffline.getState().tracks[item.id] ? 'downloaded' : 'jellyfin';
+    this.currentSource = source;
+    const payload = {
+      id: item.id,
+      title: item.title,
+      artist: item.artist,
+      album: item.album,
+      duration: item.duration,
+      cover_url: item.kind === 'preview' ? (item.cover ?? '') : `/api/jellyfin/image/${item.id}`,
+    };
+    this.currentPayload = source === 'preview' ? null : payload;
     try {
       const res = await api<{ id: number | null }>('/api/history/plays', {
         method: 'POST',
-        body: {
-          source,
-          track: {
-            id: item.id,
-            title: item.title,
-            artist: item.artist,
-            album: item.album,
-            duration: item.duration,
-            cover_url: item.kind === 'preview' ? item.cover : `/api/jellyfin/image/${item.id}`,
-          },
-        },
+        body: { source, track: payload },
         timeoutMs: 6000,
       });
       this.playId = res.id;
+      flushPendingPlays();
     } catch {
       this.playId = null;
     }
   },
 };
+
+useAuth.subscribe((s, prev) => {
+  if (s.status === 'signedIn' && !s.unreachable && (prev.status !== 'signedIn' || prev.unreachable)) {
+    flushPendingPlays();
+  }
+});
+
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') flushPendingPlays();
+});
 
 function onTrackStart() {
   const { queue, index } = usePlayer.getState();
