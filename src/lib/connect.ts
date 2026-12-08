@@ -3,7 +3,16 @@ import { create } from 'zustand';
 import { useAuth } from './auth';
 import { readKey, writeKey } from './keychain';
 import { usePreferences } from './preferences';
-import { usePlayer, setRemoteSender, type PlaybackSnapshot, type QueueItem, type RemoteAction, type RepeatMode } from './player';
+import {
+  isLocalPlaybackActive,
+  localSessionUpdatedAt,
+  setRemoteSender,
+  usePlayer,
+  type PlaybackSnapshot,
+  type QueueItem,
+  type RemoteAction,
+  type RepeatMode,
+} from './player';
 import type { LibraryTrack } from './types';
 
 /**
@@ -26,6 +35,7 @@ type ServerState = {
   repeat: RepeatMode;
   shuffle: boolean;
   active: string | null;
+  changed_at?: number;
 } | null;
 
 type ConnectState = {
@@ -113,9 +123,27 @@ function applyServerState() {
     return;
   }
   const local = usePlayer.getState();
-  if (local.playing || local.buffering) return;
-  if (snap) usePlayer.getState().adopt({ ...snap, playing: false });
-  else usePlayer.setState({ remote: null });
+  if (isLocalPlaybackActive() || local.playing || local.buffering) return;
+  if (!snap) {
+    usePlayer.setState({ remote: null });
+    return;
+  }
+  // Never overwrite a newer local session (e.g. listened offline or in the car) with an older idle server state.
+  const localAt = localSessionUpdatedAt();
+  const serverChangedMs = typeof serverState?.changed_at === 'number' ? serverState.changed_at * 1000 : null;
+  if (local.queue.length > 0 && localAt > 0) {
+    if (serverChangedMs !== null) {
+      if (serverChangedMs <= localAt + 1000) {
+        usePlayer.setState({ remote: null });
+        return;
+      }
+    } else if (AppState.currentState !== 'active') {
+      // Older server without changed_at: in the background (Shortcuts/automations), keep this iPhone's queue.
+      usePlayer.setState({ remote: null });
+      return;
+    }
+  }
+  usePlayer.getState().adopt({ ...snap, playing: false, updatedAt: serverChangedMs ?? undefined });
 }
 
 // --- Publishing (this iPhone plays) ---------------------------------------
@@ -133,7 +161,7 @@ function publish(force = false) {
   const s = usePlayer.getState();
   if (s.remote !== null && !previewPlaying()) return;
   const active = useConnect.getState().active;
-  const playing = s.playing || s.buffering;
+  const playing = isLocalPlaybackActive() || s.playing || s.buffering;
   // Only the playing device describes the playback (a device starting to play takes the audio).
   if (active !== deviceId && !playing) return;
   const library = s.queue.every((item) => item.kind === 'library' && item.library);
@@ -327,10 +355,11 @@ async function open() {
     stateReceived = false;
     useConnect.setState({ connected: true });
     const s = usePlayer.getState();
-    send({ type: 'hello', device_id: id, name: 'iPhone', kind: 'ios', playing: s.remote === null && (s.playing || s.buffering) });
+    const localPlaying = s.remote === null && (isLocalPlaybackActive() || s.playing || s.buffering);
+    send({ type: 'hello', device_id: id, name: 'iPhone', kind: 'ios', playing: localPlaying });
     lastQueue = null;
-    // Still playing after a reconnect: describe the playback again.
-    if (s.remote === null && (s.playing || s.buffering)) publish(true);
+    // Still playing (or starting) after a reconnect: describe the playback again.
+    if (localPlaying) publish(true);
   };
   ws.onmessage = (event) => onMessage(String(event.data));
   ws.onclose = () => {
@@ -362,9 +391,9 @@ function shouldConnect() {
   const { status, user, token } = useAuth.getState();
   if (status !== 'signedIn' || !token || !user || user.is_guest) return false;
   if (AppState.currentState === 'active' || Date.now() < holdUntil) return true;
-  // In the background only while this iPhone plays.
+  // In the background only while this iPhone plays (or is starting playback).
   const s = usePlayer.getState();
-  return s.remote === null && (s.playing || s.buffering);
+  return s.remote === null && (isLocalPlaybackActive() || s.playing || s.buffering);
 }
 
 let closing: ReturnType<typeof setTimeout> | null = null;
@@ -398,6 +427,7 @@ function sync() {
 export function connectBriefly(timeoutMs = 4000): Promise<void> {
   const { status, user, token } = useAuth.getState();
   if (status !== 'signedIn' || !token || !user || user.is_guest) return Promise.resolve();
+  if (!started) startConnect();
   holdUntil = Date.now() + 20000;
   setTimeout(sync, 20500);
   if (socket?.readyState === WebSocket.OPEN && stateReceived) return Promise.resolve();

@@ -2,9 +2,10 @@
 import AppIntents
 import Foundation
 
-// Shortcuts actions. Each one runs in the app (in the background when the app is running, otherwise it comes
-// forward first, see `Bridge.call`) and is carried out by `src/lib/shortcuts.ts`, which answers with the sentence
-// Siri says. Parameter pickers read `shortcuts.json` (Entities.swift).
+// Shortcuts actions. Each one runs in the background inside the app (starting React Native headlessly via
+// `HeadlessReact` when the app is not open, so automations work on a locked iPhone without "Open When Run")
+// and is carried out by `src/lib/shortcuts.ts`, which answers with the sentence Siri says. Parameter pickers
+// read `shortcuts.json` (Entities.swift).
 
 // MARK: - Play
 
@@ -12,7 +13,7 @@ import Foundation
 struct PlayPlaylistIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Playlist"
   static let description = IntentDescription("Plays a playlist, with all its songs or only the downloaded ones.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Playlist", requestValueDialog: "Which playlist?")
   var playlist: PlaylistEntity
@@ -39,7 +40,7 @@ struct PlayPlaylistIntent: AudioPlaybackIntent {
 struct PlayAlbumIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Album"
   static let description = IntentDescription("Plays an album, with all its songs or only the downloaded ones.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Album", requestValueDialog: "Which album?")
   var album: AlbumEntity
@@ -66,7 +67,7 @@ struct PlayAlbumIntent: AudioPlaybackIntent {
 struct PlayArtistIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Artist"
   static let description = IntentDescription("Plays an artist's songs, all of them or only the downloaded ones.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Artist", requestValueDialog: "Which artist?")
   var artist: ArtistEntity
@@ -93,7 +94,7 @@ struct PlayArtistIntent: AudioPlaybackIntent {
 struct PlayDownloadsIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Downloads"
   static let description = IntentDescription("Plays every song downloaded to this iPhone.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Shuffle", default: true)
   var shuffle: Bool
@@ -114,7 +115,7 @@ struct PlayDownloadsIntent: AudioPlaybackIntent {
 struct PlaySongIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Song"
   static let description = IntentDescription("Searches the library for a song and plays the best match.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Song", requestValueDialog: "Which song?")
   var query: String
@@ -133,7 +134,7 @@ struct PlaySongIntent: AudioPlaybackIntent {
 struct PlayRecentIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play Recently Added"
   static let description = IntentDescription("Plays the newest album in the library, or the latest downloads.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Source", default: .library)
   var source: RecentSource
@@ -152,7 +153,7 @@ struct PlayRecentIntent: AudioPlaybackIntent {
 struct ShuffleLibraryIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Shuffle Library"
   static let description = IntentDescription("Plays a random mix of songs from the whole library.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let text = try await Bridge.say("shuffleLibrary", from: self)
@@ -164,7 +165,7 @@ struct ShuffleLibraryIntent: AudioPlaybackIntent {
 struct ResumeIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Resume Listening"
   static let description = IntentDescription("Continues the last queue from where it stopped.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let text = try await Bridge.say("resume", from: self)
@@ -178,7 +179,7 @@ struct ResumeIntent: AudioPlaybackIntent {
 struct PlaybackControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Control Playback"
   static let description = IntentDescription("Plays, pauses, or skips, also when the web app is the device playing.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Action", default: .toggle)
   var action: PlaybackAction
@@ -197,7 +198,7 @@ struct PlaybackControlIntent: AudioPlaybackIntent {
 struct PlayHereIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play on This iPhone"
   static let description = IntentDescription("Moves the playback from the web app to this iPhone.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let text = try await Bridge.say("playHere", from: self)
@@ -209,7 +210,7 @@ struct PlayHereIntent: AudioPlaybackIntent {
 struct SetRepeatIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Set Repeat"
   static let description = IntentDescription("Repeats nothing, the whole queue, or the current song.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Repeat", default: .all)
   var mode: RepeatOption
@@ -228,7 +229,7 @@ struct SetRepeatIntent: AudioPlaybackIntent {
 struct SetShuffleIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Set Shuffle"
   static let description = IntentDescription("Turns shuffle on or off for the current queue.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Shuffle", default: true)
   var on: Bool
@@ -247,7 +248,7 @@ struct SetShuffleIntent: AudioPlaybackIntent {
 struct QueueSongIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Add Song to Queue"
   static let description = IntentDescription("Searches the library for a song and adds it to the queue.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Song", requestValueDialog: "Which song?")
   var query: String
@@ -269,7 +270,7 @@ struct QueueSongIntent: AudioPlaybackIntent {
 struct QueueAlbumIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Add Album to Queue"
   static let description = IntentDescription("Adds an album's songs to the queue.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Album", requestValueDialog: "Which album?")
   var album: AlbumEntity
@@ -291,7 +292,7 @@ struct QueueAlbumIntent: AudioPlaybackIntent {
 struct NowPlayingIntent: AppIntent {
   static let title: LocalizedStringResource = "What's Playing"
   static let description = IntentDescription("Tells the current song, whether it is playing, and on which device.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ReturnsValue<NowPlayingEntity> & ProvidesDialog {
     let result = try await Bridge.call("nowPlaying", from: self)
@@ -314,7 +315,7 @@ struct NowPlayingIntent: AppIntent {
 struct RequestSongIntent: AppIntent {
   static let title: LocalizedStringResource = "Request Song"
   static let description = IntentDescription("Searches the catalog and asks the server to download the best match.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Song", requestValueDialog: "Which song do you want?")
   var query: String
@@ -333,7 +334,7 @@ struct RequestSongIntent: AppIntent {
 struct DownloadQueueIntent: AppIntent {
   static let title: LocalizedStringResource = "Server Downloads"
   static let description = IntentDescription("Tells what the server is downloading and what failed.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
     let text = try await Bridge.say("downloadQueue", from: self)
@@ -345,7 +346,7 @@ struct DownloadQueueIntent: AppIntent {
 struct AddToPlaylistIntent: AppIntent {
   static let title: LocalizedStringResource = "Add Current Song to Playlist"
   static let description = IntentDescription("Adds the song playing now to one of your playlists.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Playlist", requestValueDialog: "Which playlist?")
   var playlist: PlaylistEntity
@@ -364,7 +365,7 @@ struct AddToPlaylistIntent: AppIntent {
 struct DownloadCurrentSongIntent: AppIntent {
   static let title: LocalizedStringResource = "Download Current Song"
   static let description = IntentDescription("Saves the song playing now on this iPhone for offline listening.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
     let text = try await Bridge.say("downloadCurrent", from: self)
@@ -376,7 +377,7 @@ struct DownloadCurrentSongIntent: AppIntent {
 struct DownloadAlbumIntent: AppIntent {
   static let title: LocalizedStringResource = "Download Album"
   static let description = IntentDescription("Saves an album on this iPhone for offline listening.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Album", requestValueDialog: "Which album?")
   var album: AlbumEntity
@@ -395,7 +396,7 @@ struct DownloadAlbumIntent: AppIntent {
 struct DownloadPlaylistIntent: AppIntent {
   static let title: LocalizedStringResource = "Download Playlist"
   static let description = IntentDescription("Saves a playlist on this iPhone for offline listening.")
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Playlist", requestValueDialog: "Which playlist?")
   var playlist: PlaylistEntity

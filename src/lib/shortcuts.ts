@@ -9,7 +9,7 @@ import { useDownloadQueue, isRunning } from './downloadQueue';
 import { downloadedAlbums, downloadedArtists, sortDownloaded } from './downloads';
 import i18n from './i18n';
 import { offlineToLibrary, supportDir, useOffline, type OfflineTrack } from './offline';
-import { usePlayer, type RepeatMode } from './player';
+import { usePlayer, waitForAudioStart, type RepeatMode } from './player';
 import { usePlaylists } from './playlists';
 import type { Album, Artist, CatalogTrack, DownloadJob, LibraryTrack } from './types';
 
@@ -154,6 +154,7 @@ async function play(args: Args): Promise<Answer> {
   if (!result.tracks.length) throw fail(downloadedOnly || result.offlineFallback ? 'noDownloaded' : 'noSongs', { name: result.name });
   await connectBriefly();
   usePlayer.getState().playTracks(result.tracks, 0, { shuffle: !!args.shuffle, playlistId: kind === 'playlist' && result.fromServer ? id : null });
+  await waitForAudioStart();
   const text = t('playing', { name: result.name, count: result.tracks.length });
   return { text: result.offlineFallback ? `${t('offlineDownloads')} ${text}` : text };
 }
@@ -163,6 +164,7 @@ async function playDownloads(args: Args): Promise<Answer> {
   if (!tracks.length) throw fail('noDownloads');
   await connectBriefly();
   usePlayer.getState().playTracks(tracks, 0, { shuffle: !!args.shuffle });
+  await waitForAudioStart();
   return { text: t('playingDownloads', { count: tracks.length }) };
 }
 
@@ -170,6 +172,7 @@ async function playSong(args: Args): Promise<Answer> {
   const track = await findSong(String(args.query ?? ''));
   await connectBriefly();
   usePlayer.getState().playTracks([track]);
+  await waitForAudioStart();
   return { text: t('playingSong', { title: track.title, artist: track.artist }) };
 }
 
@@ -179,6 +182,7 @@ async function playRecent(args: Args): Promise<Answer> {
     if (!tracks.length) throw fail('noDownloads');
     await connectBriefly();
     usePlayer.getState().playTracks(tracks);
+    await waitForAudioStart();
     return { text: t('playingRecentDownloads', { count: tracks.length }) };
   }
   const res = await server<{ albums: Album[] }>('/api/jellyfin/albums', { query: { sort: 'recent', limit: 1 } });
@@ -209,36 +213,41 @@ async function shuffleLibrary(): Promise<Answer> {
   if (!tracks.length) throw fail('emptyLibrary');
   await connectBriefly();
   usePlayer.getState().playTracks(shuffled(tracks), 0, { shuffle: true });
+  await waitForAudioStart();
   return { text: t('shufflingLibrary', { count: tracks.length }) };
 }
 
 async function resume(): Promise<Answer> {
+  // Restore the local queue before connecting so an older idle server state cannot overwrite it.
+  if (!usePlayer.getState().queue.length) usePlayer.getState().restore();
   await connectBriefly();
-  const player = usePlayer.getState();
-  if (!player.queue.length) player.restore();
   const state = usePlayer.getState();
   const item = state.queue[state.index];
   if (!item) throw fail('nothingToResume');
   if (state.playing || state.buffering) return { text: t('alreadyPlaying', { title: item.title }) };
   state.toggle();
+  await waitForAudioStart();
   return { text: t('resumed', { title: item.title, artist: item.artist }) };
 }
 
 async function control(args: Args): Promise<Answer> {
+  if (!usePlayer.getState().queue.length) usePlayer.getState().restore();
   await connectBriefly();
-  const player = usePlayer.getState();
-  if (!player.queue.length) player.restore();
   const state = usePlayer.getState();
   const playing = state.playing || state.buffering;
   switch (args.action) {
     case 'play':
-      if (!playing) state.toggle();
+      if (!playing) {
+        state.toggle();
+        await waitForAudioStart();
+      }
       break;
     case 'pause':
       if (playing) state.toggle();
       break;
     case 'toggle':
       state.toggle();
+      if (!playing) await waitForAudioStart();
       break;
     case 'next':
       state.next();
@@ -251,15 +260,17 @@ async function control(args: Args): Promise<Answer> {
 }
 
 async function playHereAction(): Promise<Answer> {
+  if (!usePlayer.getState().queue.length) usePlayer.getState().restore();
   await connectBriefly();
   const where = activeDevice();
   if (where.here) return { text: t('alreadyHere') };
   if (!where.device) {
-    const state = usePlayer.getState();
-    if (!state.queue.length) state.restore();
     const restored = usePlayer.getState();
     if (!restored.queue.length) throw fail('nothingToResume');
-    if (!restored.playing) restored.toggle();
+    if (!restored.playing) {
+      restored.toggle();
+      await waitForAudioStart();
+    }
     return { text: t('playingHere') };
   }
   playHere();

@@ -9,7 +9,7 @@ import Foundation
 struct TogglePlaybackControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Play or Pause"
   static let isDiscoverable = false
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult {
     _ = try await Bridge.call("control", ["action": "toggle"], from: self)
@@ -21,7 +21,7 @@ struct TogglePlaybackControlIntent: AudioPlaybackIntent {
 struct NextTrackControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Next Song"
   static let isDiscoverable = false
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult {
     _ = try await Bridge.call("control", ["action": "next"], from: self)
@@ -33,7 +33,7 @@ struct NextTrackControlIntent: AudioPlaybackIntent {
 struct PreviousTrackControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Previous Song"
   static let isDiscoverable = false
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult {
     _ = try await Bridge.call("control", ["action": "previous"], from: self)
@@ -45,7 +45,7 @@ struct PreviousTrackControlIntent: AudioPlaybackIntent {
 struct ShuffleDownloadsControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Shuffle Downloads"
   static let isDiscoverable = false
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult {
     _ = try await Bridge.call("playDownloads", ["shuffle": true], from: self)
@@ -57,7 +57,7 @@ struct ShuffleDownloadsControlIntent: AudioPlaybackIntent {
 struct ShuffleLibraryControlIntent: AudioPlaybackIntent {
   static let title: LocalizedStringResource = "Shuffle Library"
   static let isDiscoverable = false
-  static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+  static let supportedModes: IntentModes = .background
 
   func perform() async throws -> some IntentResult {
     _ = try await Bridge.call("shuffleLibrary", from: self)

@@ -1,5 +1,6 @@
-import { createAudioPlayer, createAudioPlaylist, setAudioModeAsync, type AudioPlayer, type AudioPlaylist, type AudioSource } from 'expo-audio';
+import { createAudioPlaylist, setAudioModeAsync, setIsAudioActiveAsync, type AudioPlaylist, type AudioSource } from 'expo-audio';
 import { Directory, File, Paths } from 'expo-file-system';
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { toast } from '@/components/Toast';
 import { absoluteUrl, albumCoverPath, api, authHeaders } from './api';
@@ -85,6 +86,49 @@ let pendingSeek: number | null = null;
 /** A restored queue has not played yet: the first play starts the lock screen and the history entry. */
 let restoredIdle = false;
 let keySeq = 0;
+/** Monotonic sequence for async play startups, so a pause or unload cancels an in-flight start. */
+let playSeq = 0;
+/** True between a local play/resume request and native reporting playing (guards against connect.ts adopt races). */
+let starting = false;
+let startingTimer: ReturnType<typeof setTimeout> | null = null;
+let lastStartPromise: Promise<void> = Promise.resolve();
+/** Epoch ms when the local queue/playback state was last updated by this iPhone (or adopted with a server timestamp). */
+let sessionUpdatedAt = 0;
+/** True while `adopt()` is applying a server snapshot, so the session subscriber keeps the snapshot timestamp. */
+let adoptingSnapshot = false;
+
+function markStarting() {
+  starting = true;
+  if (startingTimer) clearTimeout(startingTimer);
+  startingTimer = setTimeout(() => {
+    starting = false;
+    startingTimer = null;
+  }, 8000);
+}
+
+function clearStarting() {
+  starting = false;
+  if (startingTimer) {
+    clearTimeout(startingTimer);
+    startingTimer = null;
+  }
+}
+
+/** True while this iPhone is playing, buffering, or in the middle of starting playback locally. */
+export function isLocalPlaybackActive() {
+  const { remote, playing, buffering } = usePlayer.getState();
+  return remote === null && (starting || playing || buffering);
+}
+
+/** Resolves once the latest local play/resume audio session activation and `pl.play()` call finish. */
+export function waitForAudioStart() {
+  return lastStartPromise;
+}
+
+/** Epoch ms of when this iPhone's local session was last updated (0 when none or legacy). */
+export function localSessionUpdatedAt() {
+  return sessionUpdatedAt;
+}
 /**
  * Song the player stopped on while the native queue no longer matches it: a song that failed to load or stopped
  * mid-stream (the native queue skips it on its own, which with a bad connection ran through the whole queue in a
@@ -193,16 +237,17 @@ onCached((id) => {
   if (!playlist || !nativeLoaded || parked) return;
   const { queue, index } = usePlayer.getState();
   for (let i = index + 1; i < queue.length; i++) {
-    if (queue[i].id === id) swapToDisk(i);
+    if (queue[i].id === id && swapToDisk(i)) crossfade.reset();
   }
 });
 
 /**
- * Length of the song at a queue index: the server's (Jellyfin measures the file) for library songs, else what
- * the native player reports. Streams load without precise timing, so iOS only estimates their length.
+ * Length of the song at a queue index: exact native duration for files on disk (loaded with precise timing),
+ * otherwise Jellyfin's measured length for streamed library songs (iOS only estimates stream length).
  */
 function songDuration(index: number, native: number) {
   const item = usePlayer.getState().queue[index];
+  if (item && onDisk.has(item.key) && native > 0) return native;
   return (item?.kind === 'library' && item.duration > 0 ? item.duration : native) || 0;
 }
 
@@ -220,9 +265,9 @@ function itemVolume(item: QueueItem | undefined) {
   return (item?.kind === 'library' ? volumeFor(item.id, item.library?.normalization_gain) : 1) * sleepFactor;
 }
 
-/** Sets the queue player to the current song's level (not during a crossfade, which ramps it itself). */
+/** Sets the queue player to the current song's level (during a crossfade, native updates the incoming target). */
 function applyVolume() {
-  if (!playlist || crossfade.state !== 'idle') return;
+  if (!playlist) return;
   const volume = itemVolume(usePlayer.getState().queue[playlist.currentIndex]);
   if (Math.abs(playlist.volume - volume) > 0.001) playlist.volume = volume;
 }
@@ -231,14 +276,28 @@ useLoudness.subscribe((state, previous) => {
   if (state.enabled !== previous.enabled) applyVolume();
 });
 
+usePreferences.subscribe((state, previous) => {
+  if (state.prefs?.crossfade_seconds !== previous.prefs?.crossfade_seconds) crossfade.dispose();
+});
+
 let audioModeReady: Promise<void> | null = null;
 function ensureAudioMode() {
   audioModeReady ??= setAudioModeAsync({
     playsInSilentMode: true,
     shouldPlayInBackground: true,
     interruptionMode: 'doNotMix',
-  }).catch(() => undefined);
+  }).catch((error) => {
+    audioModeReady = null;
+    console.warn('[player] setAudioModeAsync failed', error);
+  });
   return audioModeReady;
+}
+
+async function prepareAudio() {
+  await ensureAudioMode();
+  // Explicitly activate AVAudioSession before play() so background App Intents hold an active audio session
+  // even when expo-audio's cached sessionIsActive flag is stale after app suspension.
+  await setIsAudioActiveAsync(true).catch(() => undefined);
 }
 
 function getPlaylist() {
@@ -262,6 +321,10 @@ function getPlaylist() {
           if (swap.resume) playlist?.play();
         });
       }
+      if (status.playing) {
+        clearStarting();
+        sessionUpdatedAt = Date.now();
+      }
       const duration = songDuration(status.currentIndex, status.duration);
       crossfade.check(status.currentTime, duration, status.playing, status.isBuffering, status.currentIndex);
       applyVolume();
@@ -276,9 +339,11 @@ function getPlaylist() {
     });
     playlist.addListener('trackChanged', ({ currentIndex }) => {
       seekAfterSwap = null;
+      crossfade.reset();
       if (parked) return;
       pendingSeek = null;
       restoredIdle = false;
+      sessionUpdatedAt = Date.now();
       usePlayer.setState({ index: currentIndex, position: 0 });
       applyVolume();
       onTrackStart();
@@ -298,6 +363,8 @@ function onTrackFailed({ index, error, code }: TrackFailedEvent) {
   const item = usePlayer.getState().queue[index];
   if (!item) return;
   console.warn(`[player] could not play "${item.title}" (${code}): ${error}`);
+  playSeq += 1;
+  clearStarting();
   parked = { index, position: 0 };
   crossfade.dispose();
   tracker.flush();
@@ -327,32 +394,44 @@ function playFrom(index: number, position = 0) {
   crossfade.dispose();
   pendingSeek = null;
   restoredIdle = false;
+  markStarting();
+  sessionUpdatedAt = Date.now();
+  const seq = ++playSeq;
   const pl = getPlaylist();
+  const item = usePlayer.getState().queue[index];
   usePlayer.setState({ index, position });
-  ensureAudioMode().then(() => {
+  lastStartPromise = prepareAudio().then(async () => {
+    if (seq !== playSeq) return;
     // The native queue announces the song (trackChanged, which starts it here) only when its index changes.
     const sameIndex = pl.currentIndex === index;
     pl.skipTo(index);
+    if (position > 0 && item && onDisk.has(item.key)) {
+      await pl.seekTo(position).catch(() => undefined);
+      if (seq !== playSeq) return;
+    }
     pl.play();
-    if (position > 0) pl.seekTo(position);
+    if (position > 0 && (!item || !onDisk.has(item.key))) pl.seekTo(position);
     if (sameIndex) onTrackStart();
   });
 }
 
 /**
  * The server address changed: streamed songs in the native queue still point at the old one. While a song
- * plays it keeps its connection and only the next songs are reloaded; otherwise the whole queue is, parked on
- * the current song.
+ * plays, starts, buffers, or is already on disk, keep it untouched and replace only the upcoming songs;
+ * otherwise reload the whole queue paused on the current song.
  */
 function serverChanged() {
   if (!nativeLoaded || !playlist) return;
-  const { queue, index, position, playing } = usePlayer.getState();
+  const { queue, index, position, playing, buffering } = usePlayer.getState();
   const offline = useOffline.getState().tracks;
   if (!queue.some((item) => item.kind === 'library' && !offline[item.id])) return;
-  if (playing && !parked) {
+  const current = queue[index];
+  if ((playing || buffering || starting || (current && onDisk.has(current.key))) && !parked) {
     replaceUpcoming(queue.slice(index + 1));
     return;
   }
+  playSeq += 1;
+  clearStarting();
   parked = parked ?? { index, position: pendingSeek ?? position };
   crossfade.dispose();
   playlist.pause();
@@ -366,28 +445,27 @@ useAuth.subscribe((state, previous) => {
 
 // --- Crossfade -------------------------------------------------------------
 
-/** Seconds before the fade at which the tail starts syncing (it needs time to load and line up). */
-const CROSSFADE_LEAD = 8;
-const TICK_MS = 40;
-/** Offset under which the two players count as aligned: the swap is then inaudible. */
-const ALIGNED = 0.02;
+type CrossfadePlaylist = AudioPlaylist & {
+  scheduleCrossfade?: (nextIndex: number, fadeAt: number, fadeDuration: number, targetVolume: number) => void;
+  cancelCrossfade?: () => void;
+  isCrossfading?: boolean;
+};
+
+/** Seconds before the fade starts at which the next song is preloaded into the second native player. */
+const CROSSFADE_PREPARE_LEAD = 6;
 
 /**
- * Crossfade, same logic as the web app: a few seconds before a queue song ends, a second player starts the
- * same source muted and is aligned to the queue player with small playback rate nudges. Once aligned, the
- * players swap at once (same audio, so it is not heard): the tail carries the song's last seconds and fades
- * out while the queue moves to the next song and fades in. Lock screen, history, and lyrics follow the queue.
+ * Native dual-deck crossfade (`patches/expo-audio+58.0.12.patch`): 6 s before the fade starts, the next song
+ * is preloaded into a second AVQueuePlayer at 0:00 (volume 0). At `duration - crossfade_seconds`, AVFoundation
+ * triggers the transition on a boundary time observer: the outgoing song keeps playing untouched and fades out
+ * while the incoming song starts at 0:00 and fades in on an equal-power (cos/sin) curve. Lock screen, history,
+ * and lyrics switch immediately to the incoming song without touching the outgoing playback.
  */
 const crossfade = {
-  tail: null as AudioPlayer | null,
-  state: 'idle' as 'idle' | 'syncing' | 'fading',
-  key: null as string | null,
-  rate: 1,
-  timer: null as ReturnType<typeof setInterval> | null,
-  endTimer: null as ReturnType<typeof setTimeout> | null,
+  scheduled: null as { key: string; nextKey: string; seconds: number } | null,
 
   get fading() {
-    return this.state === 'fading';
+    return !!(playlist as CrossfadePlaylist | null)?.isCrossfading;
   },
 
   seconds() {
@@ -401,124 +479,47 @@ const crossfade = {
     return repeat === 'all' && queue.length > 1 ? 0 : -1;
   },
 
-  /** Called on every status update of the queue player (like the web app's `timeupdate`). */
+  /** Called on every status update of the queue player. */
   check(time: number, duration: number, playing: boolean, buffering: boolean, index: number) {
-    // Paused during a fade (lock screen, headphones): stop the tail with it.
-    if (this.state === 'fading' && !playing && !buffering) return this.abort();
-    if (this.state !== 'idle' || !playlist || !playing) return;
+    const pl = playlist as CrossfadePlaylist | null;
+    if (!pl || typeof pl.scheduleCrossfade !== 'function') return;
+    if (!playing || buffering || pl.isCrossfading) return;
     const seconds = this.seconds();
-    const item = usePlayer.getState().queue[index];
-    if (!seconds || !item || item.kind !== 'library' || !duration || duration < seconds * 2 + 10) return;
-    const remaining = duration - time;
-    if (remaining > seconds + CROSSFADE_LEAD || remaining < seconds + 1) return;
-    if (this.nextIndex() < 0) return;
-    this.startSync(item);
-  },
-
-  startSync(item: QueueItem) {
-    const pl = playlist!;
-    this.state = 'syncing';
-    this.key = item.key;
-    this.rate = 1;
-    const tail = createAudioPlayer(sourceFor(item), { updateInterval: 1000, keepAudioSessionActive: true });
-    this.tail = tail;
-    tail.volume = 0;
-    tail.seekTo(pl.currentTime + 0.3, 0, 0).catch(() => undefined);
-    tail.play();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
-  },
-
-  tick() {
-    const pl = playlist;
-    const tail = this.tail;
-    if (this.state !== 'syncing' || !pl || !tail) return;
-    const duration = songDuration(pl.currentIndex, pl.duration);
-    if ((!pl.playing && !pl.isBuffering) || !duration || usePlayer.getState().queue[pl.currentIndex]?.key !== this.key) return this.abort();
-    const remaining = duration - pl.currentTime;
-    let aligned = false;
-    if (tail.isLoaded && tail.playing) {
-      const offset = tail.currentTime - pl.currentTime;
-      if (Math.abs(offset) > 2) {
-        tail.seekTo(pl.currentTime + 0.3, 0, 0).catch(() => undefined);
-        return;
-      }
-      aligned = Math.abs(offset) < ALIGNED;
-      this.setRate(aligned ? 1 : offset > 0 ? 0.9 : 1.1);
-    }
-    const seconds = this.seconds();
-    // Swap on time when aligned; otherwise a little late rather than not at all.
-    if ((remaining <= seconds && aligned) || (remaining <= seconds - 1.5 && tail.playing)) this.swap();
-    else if (remaining <= 1) this.abort();
-  },
-
-  setRate(rate: number) {
-    if (!this.tail || rate === this.rate) return;
-    this.rate = rate;
-    this.tail.setPlaybackRate(rate);
-  },
-
-  swap() {
-    const pl = playlist;
-    const tail = this.tail;
-    if (!pl || !tail || this.nextIndex() < 0) return this.abort();
-    const fade = Math.max(1, Math.min(this.seconds(), songDuration(pl.currentIndex, pl.duration) - pl.currentTime));
-    if (this.timer !== null) clearInterval(this.timer);
     const { queue } = usePlayer.getState();
-    // Each song keeps its own level (volume stabilizer) through the fade.
-    const tailVolume = itemVolume(queue[pl.currentIndex]);
-    const nextVolume = itemVolume(queue[this.nextIndex()]);
-    this.state = 'fading';
-    this.setRate(1);
-    tail.volume = tailVolume;
-    pl.volume = 0;
-    pl.next();
-    const began = Date.now();
-    this.timer = setInterval(() => {
-      const progress = Math.min(1, (Date.now() - began) / (fade * 1000));
-      tail.volume = (1 - progress) * tailVolume;
-      if (playlist) playlist.volume = progress * nextVolume;
-      if (progress >= 1 && this.timer !== null) {
-        clearInterval(this.timer);
-        this.timer = null;
-      }
-    }, TICK_MS);
-    this.endTimer = setTimeout(() => this.finish(), fade * 1000 + 300);
-  },
-
-  /** The fade-out has finished: the tail is released; the new song is at its own level. */
-  finish() {
-    if (this.state !== 'fading') return;
-    this.release();
-    applyVolume();
-  },
-
-  release() {
-    if (this.timer !== null) clearInterval(this.timer);
-    if (this.endTimer !== null) clearTimeout(this.endTimer);
-    this.timer = null;
-    this.endTimer = null;
-    if (this.tail) {
-      try {
-        this.tail.pause();
-        this.tail.remove();
-      } catch {
-        // Already released.
-      }
+    const item = queue[index];
+    const nextIdx = this.nextIndex();
+    const nextItem = nextIdx >= 0 ? queue[nextIdx] : undefined;
+    if (!seconds || !item || item.kind !== 'library' || !nextItem || !duration || duration < seconds * 2 + 10) {
+      if (this.scheduled) this.dispose();
+      return;
     }
-    this.tail = null;
-    this.key = null;
-    this.state = 'idle';
+    const remaining = duration - time;
+    if (remaining > seconds + CROSSFADE_PREPARE_LEAD || remaining < 1) return;
+    const fadeAt = duration - seconds;
+    const nextVolume = itemVolume(nextItem);
+    if (
+      this.scheduled &&
+      this.scheduled.key === item.key &&
+      this.scheduled.nextKey === nextItem.key &&
+      this.scheduled.seconds === seconds
+    ) {
+      // Refresh the incoming target volume if volume stabilizer or sleep timer changed.
+      pl.scheduleCrossfade(nextIdx, fadeAt, seconds, nextVolume);
+      return;
+    }
+    this.scheduled = { key: item.key, nextKey: nextItem.key, seconds };
+    pl.scheduleCrossfade(nextIdx, fadeAt, seconds, nextVolume);
   },
 
-  /** Cancels a crossfade in progress (pause, seek, manual song change) and restores the song's level. */
-  abort() {
-    if (this.state === 'idle') return;
-    this.release();
-    applyVolume();
+  /** Clears JS tracking after the native deck swaps or an upcoming source is replaced. */
+  reset() {
+    this.scheduled = null;
   },
 
+  /** Cancels any scheduled or in-progress crossfade in native. */
   dispose() {
-    this.abort();
+    this.scheduled = null;
+    (playlist as CrossfadePlaylist | null)?.cancelCrossfade?.();
   },
 };
 
@@ -640,6 +641,8 @@ export type PlaybackSnapshot = {
   playing: boolean;
   repeat: RepeatMode;
   shuffle: boolean;
+  /** Server epoch ms when this state last changed, if provided by the backend. */
+  updatedAt?: number;
 };
 
 export type RemoteAction =
@@ -679,6 +682,8 @@ let nativeLoaded = false;
 
 /** Stops the local audio and empties the native queue; the shown state is left as it is. */
 function unloadNative() {
+  playSeq += 1;
+  clearStarting();
   crossfade.dispose();
   tracker.flush();
   if (playlist) {
@@ -728,6 +733,9 @@ function loadPaused(items: QueueItem[], index: number, position: number, repeat:
 function load(items: QueueItem[], start: number, startAt = 0) {
   crossfade.dispose();
   parked = null;
+  markStarting();
+  sessionUpdatedAt = Date.now();
+  const seq = ++playSeq;
   const pl = getPlaylist();
   pl.pause();
   pl.clear();
@@ -735,11 +743,17 @@ function load(items: QueueItem[], start: number, startAt = 0) {
   nativeLoaded = items.length > 0;
   pendingSeek = null;
   restoredIdle = false;
-  usePlayer.setState({ queue: items, index: start, position: startAt, duration: items[start]?.duration ?? 0, remote: null });
-  ensureAudioMode().then(() => {
+  const current = items[start];
+  usePlayer.setState({ queue: items, index: start, position: startAt, duration: current?.duration ?? 0, remote: null });
+  lastStartPromise = prepareAudio().then(async () => {
+    if (seq !== playSeq) return;
     pl.skipTo(start);
+    if (startAt > 0 && current && onDisk.has(current.key)) {
+      await pl.seekTo(startAt).catch(() => undefined);
+      if (seq !== playSeq) return;
+    }
     pl.play();
-    if (startAt > 0) pl.seekTo(startAt);
+    if (startAt > 0 && (!current || !onDisk.has(current.key))) pl.seekTo(startAt);
     onTrackStart();
   });
 }
@@ -750,6 +764,7 @@ function replaceUpcoming(upcoming: QueueItem[]) {
   const { queue, index } = usePlayer.getState();
   for (let i = queue.length - 1; i > index; i--) pl.remove(i);
   for (const item of upcoming) pl.add(sourceFor(item));
+  crossfade.reset();
   usePlayer.setState({ queue: [...queue.slice(0, index + 1), ...upcoming] });
 }
 
@@ -830,6 +845,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (!queue.length) return get().playTracks([track]);
     const item = fromLibrary(track, queue.length);
     getPlaylist().insert(sourceFor(item), index + 1);
+    crossfade.reset();
     set({ queue: [...queue.slice(0, index + 1), item, ...queue.slice(index + 1)] });
   },
 
@@ -839,6 +855,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (!queue.length) return get().playTracks([track]);
     const item = fromLibrary(track, queue.length);
     getPlaylist().add(sourceFor(item));
+    crossfade.reset();
     set({ queue: [...queue, item] });
   },
 
@@ -851,6 +868,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       return remote('removeAt', { index: i });
     }
     getPlaylist().remove(i);
+    crossfade.reset();
     if (parked && i < parked.index) parked.index -= 1;
     set({ queue: queue.filter((_, j) => j !== i), index: i < index ? index - 1 : index });
   },
@@ -859,9 +877,15 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (remoteControlled()) return remote('skipTo', { index: i });
     if (unpark()) return playFrom(i);
     crossfade.dispose();
+    markStarting();
+    sessionUpdatedAt = Date.now();
+    const seq = ++playSeq;
     const pl = getPlaylist();
-    pl.skipTo(i);
-    pl.play();
+    lastStartPromise = prepareAudio().then(() => {
+      if (seq !== playSeq) return;
+      pl.skipTo(i);
+      pl.play();
+    });
   },
 
   toggle: () => {
@@ -879,23 +903,35 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     }
     const at = unpark();
     if (at) return playFrom(at.index, at.position);
-    if (pl.playing) {
+    if (pl.playing || starting) {
+      playSeq += 1;
+      clearStarting();
       crossfade.dispose();
       pl.pause();
       tracker.flush();
+      sessionUpdatedAt = Date.now();
       saveSession();
     } else {
-      ensureAudioMode().then(() => {
+      markStarting();
+      sessionUpdatedAt = Date.now();
+      const seq = ++playSeq;
+      const current = queue[index];
+      const seekTarget = pendingSeek;
+      const wasRestoredIdle = restoredIdle;
+      pendingSeek = null;
+      restoredIdle = false;
+      lastStartPromise = prepareAudio().then(async () => {
+        if (seq !== playSeq) return;
+        if (seekTarget !== null && current && onDisk.has(current.key)) {
+          await pl.seekTo(seekTarget).catch(() => undefined);
+          if (seq !== playSeq) return;
+        }
         pl.play();
-        if (pendingSeek !== null) {
-          // First play of a restored session: jump to where it stopped.
-          pl.seekTo(pendingSeek);
-          pendingSeek = null;
+        if (seekTarget !== null && (!current || !onDisk.has(current.key))) {
+          // First play of a restored streamed session: jump to where it stopped without blocking start.
+          pl.seekTo(seekTarget);
         }
-        if (restoredIdle) {
-          restoredIdle = false;
-          onTrackStart();
-        }
+        if (wasRestoredIdle) onTrackStart();
       });
     }
   },
@@ -910,8 +946,6 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       parked = at;
       return;
     }
-    // During a fade the queue already moved on: just finish the fade.
-    if (crossfade.fading) return crossfade.dispose();
     crossfade.dispose();
     getPlaylist().next();
   },
@@ -973,6 +1007,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
       return remote('repeat', { mode: repeat });
     }
     getPlaylist().loop = repeat;
+    crossfade.reset();
     set({ repeat });
   },
 
@@ -1007,7 +1042,14 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     if (!saved) return;
     let order = 0;
     const items = saved.tracks.map((track, i) => fromLibrary(track, order++, saved.playlists?.[i]));
-    loadPaused(items, Math.min(saved.index, items.length - 1), saved.position, saved.repeat, saved.shuffle);
+    sessionUpdatedAt = saved.savedAt ?? 0;
+    adoptingSnapshot = true;
+    try {
+      loadPaused(items, Math.min(saved.index, items.length - 1), saved.position, saved.repeat, saved.shuffle);
+      lastSavedPosition = Math.floor(saved.position);
+    } finally {
+      adoptingSnapshot = false;
+    }
   },
 
   mirror: (snapshot, deviceName) => {
@@ -1033,16 +1075,23 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   adopt: (snapshot) => {
     // Nobody plays: keep the last shared state here, paused, so play continues it on this device.
-    set({ remote: null });
-    const { queue, index } = get();
-    if (nativeLoaded && sameQueue(queue, snapshot.tracks) && index === snapshot.index) {
-      if (pendingSeek !== null || !get().playing) {
-        pendingSeek = snapshot.position > 0 ? snapshot.position : null;
-        set({ position: snapshot.position });
+    adoptingSnapshot = true;
+    try {
+      if (snapshot.updatedAt) sessionUpdatedAt = snapshot.updatedAt;
+      set({ remote: null });
+      const { queue, index } = get();
+      if (nativeLoaded && sameQueue(queue, snapshot.tracks) && index === snapshot.index) {
+        if (pendingSeek !== null || !get().playing) {
+          pendingSeek = snapshot.position > 0 ? snapshot.position : null;
+          set({ position: snapshot.position });
+        }
+        return;
       }
-      return;
+      loadPaused(snapshotItems(snapshot), Math.max(0, Math.min(snapshot.index, snapshot.tracks.length - 1)), snapshot.position, snapshot.repeat, snapshot.shuffle);
+      saveSession();
+    } finally {
+      adoptingSnapshot = false;
     }
-    loadPaused(snapshotItems(snapshot), Math.max(0, Math.min(snapshot.index, snapshot.tracks.length - 1)), snapshot.position, snapshot.repeat, snapshot.shuffle);
   },
 
   takeOver: (snapshot) => {
@@ -1072,7 +1121,7 @@ useOffline.subscribe((state, prev) => {
   for (let i = index + 1; i < queue.length; i++) {
     const item = queue[i];
     if (item.kind !== 'library' || !state.tracks[item.id] || prev.tracks[item.id]) continue;
-    swapToDisk(i);
+    if (swapToDisk(i)) crossfade.reset();
   }
 });
 
@@ -1086,9 +1135,12 @@ type SavedSession = {
   position: number;
   repeat: RepeatMode;
   shuffle: boolean;
+  /** Epoch ms when the session was last updated locally (or adopted from the server). */
+  savedAt?: number;
 };
 
 const sessionFile = new File(supportDir, 'player.json');
+let lastSavedPosition = -1;
 
 /** Saves the queue of library songs (previews expire, so they are left out) and where playback is. */
 function saveSession() {
@@ -1106,18 +1158,22 @@ function saveSession() {
     }
     if (!tracks.length) {
       if (sessionFile.exists) sessionFile.delete();
+      lastSavedPosition = -1;
       return;
     }
+    const savedPos = current?.kind === 'library' ? Math.floor(position) : 0;
     const session: SavedSession = {
       tracks,
       playlists,
       index: savedIndex,
-      position: current?.kind === 'library' ? Math.floor(position) : 0,
+      position: savedPos,
       repeat,
       shuffle,
+      savedAt: sessionUpdatedAt || Date.now(),
     };
     if (!supportDir.exists) supportDir.create({ intermediates: true });
     sessionFile.writeSync(JSON.stringify(session));
+    lastSavedPosition = savedPos;
   } catch (error) {
     console.warn('[player] could not save the session', error);
   }
@@ -1133,12 +1189,31 @@ function readSession(): SavedSession | null {
   }
 }
 
-// Save when the queue or the current song changes, and every 10 seconds of playback.
+// Save on queue/track/mode changes, on pause, when backgrounded, and at most every 30 s while playing
+// (avoiding needless full-queue flash writes when nothing changed).
 let lastSave = 0;
 usePlayer.subscribe((state, prev) => {
+  if (adoptingSnapshot) return;
   const now = Date.now();
-  if (state.queue !== prev.queue || state.index !== prev.index || state.repeat !== prev.repeat || now - lastSave > 10000) {
+  const structural =
+    state.queue !== prev.queue ||
+    state.index !== prev.index ||
+    state.repeat !== prev.repeat ||
+    state.shuffle !== prev.shuffle ||
+    (prev.playing && !state.playing);
+  const periodic = state.playing && now - lastSave > 30_000 && Math.abs(Math.floor(state.position) - lastSavedPosition) >= 5;
+  if (structural || periodic) {
+    if (structural && state.remote === null) sessionUpdatedAt = now;
     lastSave = now;
+    saveSession();
+  }
+});
+
+AppState.addEventListener('change', (state) => {
+  if (state === 'active') return;
+  const { queue, position } = usePlayer.getState();
+  if (queue.length && Math.floor(position) !== lastSavedPosition) {
+    lastSave = Date.now();
     saveSession();
   }
 });

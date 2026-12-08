@@ -1,8 +1,24 @@
 diff --git a/node_modules/expo-audio/ios/AudioModule.swift b/node_modules/expo-audio/ios/AudioModule.swift
-index 6d26c72..f60ea6f 100644
+index 6d26c72..0c32408 100644
 --- a/node_modules/expo-audio/ios/AudioModule.swift
 +++ b/node_modules/expo-audio/ios/AudioModule.swift
-@@ -421,6 +421,10 @@ public class AudioModule: Module {
+@@ -360,9 +360,13 @@ public class AudioModule: Module {
+       }
+ 
+       Property("volume") { playlist in
+-        playlist.ref.volume
++        playlist.volume
+       }.set { (playlist, volume: Double) in
+-        playlist.ref.volume = Float(volume)
++        playlist.volume = Float(volume)
++      }
++
++      Property("isCrossfading") { playlist in
++        playlist.isCrossfading
+       }
+ 
+       Property("playbackRate") { playlist in
+@@ -421,6 +425,18 @@ public class AudioModule: Module {
          playlist.remove(at: index)
        }
  
@@ -10,14 +26,27 @@ index 6d26c72..f60ea6f 100644
 +        playlist.replace(source: source, at: index)
 +      }
 +
++      Function("scheduleCrossfade") { (playlist, nextIndex: Int, fadeAt: Double, fadeDuration: Double, targetVolume: Double) in
++        playlist.scheduleCrossfade(nextIndex: nextIndex, fadeAt: fadeAt, fadeDuration: fadeDuration, targetVolume: Float(targetVolume))
++      }
++
++      Function("cancelCrossfade") { playlist in
++        playlist.cancelCrossfade()
++      }
++
        Function("clear") { playlist in
          playlist.clear()
        }
 diff --git a/node_modules/expo-audio/ios/AudioPlaylist.swift b/node_modules/expo-audio/ios/AudioPlaylist.swift
-index 38e158f..a3dfce0 100644
+index 38e158f..028a3b1 100644
 --- a/node_modules/expo-audio/ios/AudioPlaylist.swift
 +++ b/node_modules/expo-audio/ios/AudioPlaylist.swift
-@@ -5,6 +5,7 @@ import Combine
+@@ -1,10 +1,12 @@
+ import ExpoModulesCore
+ import AVFoundation
+ import Combine
++import Foundation
+ 
  private enum PlaylistConstants {
    static let playlistStatusUpdate = "playlistStatusUpdate"
    static let trackChanged = "trackChanged"
@@ -25,16 +54,78 @@ index 38e158f..a3dfce0 100644
  }
  
  public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayable {
-@@ -38,6 +39,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -36,8 +38,34 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
    private var timeToken: Any?
++  private weak var timeObserverOwner: AVQueuePlayer?
    private var cancellables = Set<AnyCancellable>()
    private var endObserver: NSObjectProtocol?
 +  private var failObserver: NSObjectProtocol?
++
++  // Native dual-deck crossfade: the outgoing player plays its final seconds untouched while a preloaded
++  // AVQueuePlayer starts the next song from 0:00 and becomes the active deck (`ref`).
++  private let crossfadeLock = NSRecursiveLock()
++  private let crossfadeQueue = DispatchQueue(label: "expo.modules.audio.crossfade", qos: .userInteractive)
++  private var prepareGeneration = 0
++  private var preparedPlayer: AVQueuePlayer?
++  private var preparedItems: [AVPlayerItem?]?
++  private var preparedNextIndex: Int?
++  private var scheduledFadeAt: Double = 0
++  private var scheduledFadeDuration: Double = 0
++  private var scheduledTargetVolume: Float = 1.0
++  private var boundaryTimeToken: Any?
++  private weak var boundaryOwner: AVQueuePlayer?
++  private var prepareWaitTimer: DispatchSourceTimer?
++  private var prepareWaitDeadline: Double = 0
++
++  private var fadingOutPlayer: AVQueuePlayer?
++  private var fadeOutStartVolume: Float = 1.0
++  private var fadeInTargetVolume: Float = 1.0
++  private var fadeStartTime: Double = 0
++  private var fadeDuration: Double = 0
++  private var fadeTimer: DispatchSourceTimer?
++  private(set) var isCrossfading = false
  
    weak var owningRegistry: AudioComponentRegistry?
  
-@@ -155,7 +157,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -104,6 +132,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func pause() {
++    cancelCrossfade()
+     ref.pause()
+ 
+     if isActiveForLockScreen {
+@@ -112,6 +141,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func next() {
++    cancelCrossfade()
+     if currentTrackIndex < sources.count - 1 {
+       ref.advanceToNextItem()
+     } else if loopMode == .all && !sources.isEmpty {
+@@ -120,6 +150,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func previous() {
++    cancelCrossfade()
+     if currentTrackIndex > 0 {
+       let wasPlaying = isPlaying
+       rebuildPlaylist(startingAt: currentTrackIndex - 1)
+@@ -144,6 +175,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+       return
+     }
+ 
++    cancelCrossfade()
+     let wasPlaying = isPlaying
+     rebuildPlaylist(startingAt: index)
+ 
+@@ -153,9 +185,10 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
    func seekTo(seconds: Double) async {
++    cancelCrossfade()
      let time = CMTime(seconds: seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
      await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
 -      ref.seek(to: time) { [weak self] _ in
@@ -42,13 +133,22 @@ index 38e158f..a3dfce0 100644
          if let self {
            self.updateStatus(with: ["currentTime": self.currentTime])
          }
-@@ -179,6 +181,22 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -165,6 +198,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func add(source: AudioSource) {
++    cancelPreparedCrossfade()
+     sources.append(source)
+     let item = AudioUtils.createAVPlayerItem(from: source)
+     if let item {
+@@ -179,6 +213,24 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
        return
      }
  
 +    // After the current song ("Play next", "Add to queue"): put the item into the queue in place. Rebuilding the
 +    // queue from the current song replaced its item, so it stopped and started over.
 +    if ref.currentItem != nil && index > currentTrackIndex {
++      cancelPreparedCrossfade()
 +      let current = currentTrackIndex
 +      sources.insert(source, at: index)
 +      let item = AudioUtils.createAVPlayerItem(from: source)
@@ -62,10 +162,11 @@ index 38e158f..a3dfce0 100644
 +      return
 +    }
 +
++    cancelCrossfade()
      let wasPlaying = isPlaying
      let resumeIndex: Int
      if ref.currentItem != nil {
-@@ -196,6 +214,44 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -196,6 +248,46 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
      updateStatus(with: ["trackCount": trackCount])
    }
  
@@ -84,6 +185,7 @@ index 38e158f..a3dfce0 100644
 +      return
 +    }
 +    if index == current {
++      cancelCrossfade()
 +      let wasPlaying = isPlaying
 +      rebuildPlaylist(startingAt: index)
 +      if wasPlaying {
@@ -91,6 +193,7 @@ index 38e158f..a3dfce0 100644
 +      }
 +      return
 +    }
++    cancelPreparedCrossfade()
 +    if let old = playerItems[index] {
 +      ref.remove(old)
 +    }
@@ -110,7 +213,19 @@ index 38e158f..a3dfce0 100644
    func remove(at index: Int) {
      guard validIndex(index) else {
        return
-@@ -213,12 +269,12 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -203,6 +295,11 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+ 
+     let wasPlaying = isPlaying
+     let current = currentTrackIndex
++    if index == current {
++      cancelCrossfade()
++    } else {
++      cancelPreparedCrossfade()
++    }
+     sources.remove(at: index)
+ 
+     if index == current {
+@@ -213,12 +310,12 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
          play(at: currentRate)
        }
      } else if index < current {
@@ -128,7 +243,34 @@ index 38e158f..a3dfce0 100644
      } else if index < playerItems.count {
        if let item = playerItems[index] {
          ref.remove(item)
-@@ -331,6 +387,8 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -230,6 +327,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func clear() {
++    cancelCrossfade()
+     ref.pause()
+     ref.removeAllItems()
+     sources.removeAll()
+@@ -244,6 +342,7 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   func setLoopMode(_ mode: LoopMode) {
++    cancelPreparedCrossfade()
+     loopMode = mode
+     ref.actionAtItemEnd = mode == .single ? .pause : .advance
+     updateStatus(with: ["loop": mode.rawValue])
+@@ -280,8 +379,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+       "isLoaded": isLoaded,
+       "playbackRate": isPlaying ? ref.rate : currentRate,
+       "muted": ref.isMuted,
+-      "volume": ref.volume,
++      "volume": volume,
+       "loop": loopMode.rawValue,
++      "isCrossfading": isCrossfading,
+       "didJustFinish": false
+     ]
+   }
+@@ -331,6 +431,8 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
          }
          if status == .readyToPlay {
            self.updateStatus(with: ["isLoaded": true])
@@ -137,7 +279,7 @@ index 38e158f..a3dfce0 100644
          }
        }
        .store(in: &cancellables)
-@@ -351,7 +409,32 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -351,7 +453,32 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
        .store(in: &cancellables)
    }
  
@@ -170,7 +312,341 @@ index 38e158f..a3dfce0 100644
      endObserver = NotificationCenter.default.addObserver(
        forName: .AVPlayerItemDidPlayToEndTime,
        object: nil,
-@@ -424,6 +507,9 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+@@ -389,13 +516,17 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+ 
+   private func registerTimeObserver() {
+     if let timeToken {
+-      ref.removeTimeObserver(timeToken)
++      (timeObserverOwner ?? ref).removeTimeObserver(timeToken)
++      self.timeToken = nil
++      self.timeObserverOwner = nil
+     }
+ 
+     let updateInterval = interval / 1000
+     let interval = CMTime(seconds: updateInterval, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+ 
+-    timeToken = ref.addPeriodicTimeObserver(forInterval: interval, queue: nil) { [weak self] time in
++    let owner = ref
++    timeObserverOwner = owner
++    timeToken = owner.addPeriodicTimeObserver(forInterval: interval, queue: nil) { [weak self] time in
+       guard let self else {
+         return
+       }
+@@ -403,9 +534,296 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+     }
+   }
+ 
++  // MARK: - Native dual-deck crossfade
++
++  private func monotonicNow() -> Double {
++    Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000.0
++  }
++
++  func scheduleCrossfade(nextIndex: Int, fadeAt: Double, fadeDuration: Double, targetVolume: Float) {
++    crossfadeLock.lock()
++    guard validIndex(nextIndex),
++          fadeDuration >= 0.5,
++          fadeAt > 0,
++          !isCrossfading else {
++      crossfadeLock.unlock()
++      return
++    }
++    if preparedNextIndex == nextIndex,
++       abs(scheduledFadeAt - fadeAt) < 0.25,
++       abs(scheduledFadeDuration - fadeDuration) < 0.1 {
++      scheduledTargetVolume = targetVolume
++      crossfadeLock.unlock()
++      return
++    }
++
++    cancelPreparedCrossfadeLocked()
++    preparedNextIndex = nextIndex
++    scheduledFadeAt = fadeAt
++    scheduledFadeDuration = fadeDuration
++    scheduledTargetVolume = targetVolume
++    let gen = prepareGeneration
++    let sourcesSnapshot = sources
++    let loopSnapshot = loopMode
++    let owner = ref
++    crossfadeLock.unlock()
++
++    crossfadeQueue.async { [weak self] in
++      guard let self else { return }
++      let nextPlayer = AVQueuePlayer()
++      nextPlayer.volume = 0
++      nextPlayer.actionAtItemEnd = loopSnapshot == .single ? .pause : .advance
++
++      var items = [AVPlayerItem?](repeating: nil, count: sourcesSnapshot.count)
++      for i in nextIndex..<sourcesSnapshot.count {
++        let item = AudioUtils.createAVPlayerItem(from: sourcesSnapshot[i])
++        items[i] = item
++        if let item {
++          nextPlayer.insert(item, after: nil)
++        }
++      }
++      guard nextPlayer.currentItem != nil else {
++        self.crossfadeLock.lock()
++        if gen == self.prepareGeneration {
++          self.preparedNextIndex = nil
++        }
++        self.crossfadeLock.unlock()
++        return
++      }
++
++      self.crossfadeLock.lock()
++      defer { self.crossfadeLock.unlock() }
++      guard gen == self.prepareGeneration, !self.isCrossfading, owner === self.ref else {
++        nextPlayer.pause()
++        nextPlayer.removeAllItems()
++        return
++      }
++
++      self.preparedPlayer = nextPlayer
++      self.preparedItems = items
++
++      if self.currentTime >= fadeAt {
++        self.triggerPreparedCrossfadeLocked()
++        return
++      }
++
++      let boundary = CMTime(seconds: fadeAt, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
++      self.boundaryOwner = owner
++      self.boundaryTimeToken = owner.addBoundaryTimeObserver(
++        forTimes: [NSValue(time: boundary)],
++        queue: self.crossfadeQueue
++      ) { [weak self] in
++        self?.triggerPreparedCrossfade()
++      }
++    }
++  }
++
++  func cancelCrossfade() {
++    crossfadeLock.lock()
++    defer { crossfadeLock.unlock() }
++    cancelPreparedCrossfadeLocked()
++    finishCrossfadeLocked()
++  }
++
++  private func cancelPreparedCrossfade() {
++    crossfadeLock.lock()
++    defer { crossfadeLock.unlock() }
++    cancelPreparedCrossfadeLocked()
++  }
++
++  private func cancelPreparedCrossfadeLocked() {
++    prepareGeneration += 1
++    prepareWaitTimer?.cancel()
++    prepareWaitTimer = nil
++    if let token = boundaryTimeToken {
++      boundaryOwner?.removeTimeObserver(token)
++      boundaryTimeToken = nil
++      boundaryOwner = nil
++    }
++    if let player = preparedPlayer {
++      player.pause()
++      player.removeAllItems()
++      preparedPlayer = nil
++    }
++    preparedItems = nil
++    preparedNextIndex = nil
++  }
++
++  private func triggerPreparedCrossfade() {
++    crossfadeLock.lock()
++    defer { crossfadeLock.unlock() }
++    triggerPreparedCrossfadeLocked()
++  }
++
++  private func triggerPreparedCrossfadeLocked() {
++    guard let nextPlayer = preparedPlayer, !isCrossfading else {
++      return
++    }
++    guard isPlaying else {
++      return
++    }
++    if let token = boundaryTimeToken {
++      boundaryOwner?.removeTimeObserver(token)
++      boundaryTimeToken = nil
++      boundaryOwner = nil
++    }
++    let status = nextPlayer.currentItem?.status ?? .unknown
++    if status == .failed {
++      cancelPreparedCrossfadeLocked()
++      return
++    }
++    if status == .readyToPlay {
++      beginFadeLocked()
++      return
++    }
++    // Stream still buffering: wait briefly for readyToPlay while the outgoing song plays untouched.
++    prepareWaitTimer?.cancel()
++    prepareWaitDeadline = monotonicNow() + min(2.0, scheduledFadeDuration * 0.5)
++    let timer = DispatchSource.makeTimerSource(queue: crossfadeQueue)
++    timer.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50), leeway: .milliseconds(10))
++    timer.setEventHandler { [weak self] in
++      guard let self else { return }
++      self.crossfadeLock.lock()
++      defer { self.crossfadeLock.unlock() }
++      guard let player = self.preparedPlayer, !self.isCrossfading, self.isPlaying else {
++        self.cancelPreparedCrossfadeLocked()
++        return
++      }
++      let itemStatus = player.currentItem?.status ?? .unknown
++      if itemStatus == .readyToPlay {
++        self.beginFadeLocked()
++      } else if itemStatus == .failed
++        || self.monotonicNow() >= self.prepareWaitDeadline
++        || (self.scheduledFadeAt + self.scheduledFadeDuration - self.currentTime) <= 1.0 {
++        self.cancelPreparedCrossfadeLocked()
++      }
++    }
++    prepareWaitTimer = timer
++    timer.resume()
++  }
++
++  private func beginFadeLocked() {
++    guard let nextPlayer = preparedPlayer,
++          let nextItems = preparedItems,
++          let nextIndex = preparedNextIndex,
++          isPlaying else {
++      cancelPreparedCrossfadeLocked()
++      return
++    }
++
++    let outgoing = ref
++    let oldIndex = currentTrackIndex
++    let trackEnd = scheduledFadeAt + scheduledFadeDuration
++    let actualFade = max(0.5, min(scheduledFadeDuration, trackEnd - currentTime))
++    let startOutVolume = outgoing.volume
++    let targetInVolume = scheduledTargetVolume
++
++    // Clear preparation state (ownership of nextPlayer moves to ref).
++    prepareGeneration += 1
++    prepareWaitTimer?.cancel()
++    prepareWaitTimer = nil
++    if let token = boundaryTimeToken {
++      boundaryOwner?.removeTimeObserver(token)
++      boundaryTimeToken = nil
++      boundaryOwner = nil
++    }
++    preparedPlayer = nil
++    preparedItems = nil
++    preparedNextIndex = nil
++
++    // Detach observers from the outgoing player before swapping ref.
++    cancellables.removeAll()
++    if let timeToken {
++      (timeObserverOwner ?? outgoing).removeTimeObserver(timeToken)
++      self.timeToken = nil
++      self.timeObserverOwner = nil
++    }
++
++    // Keep only the current item on the outgoing player so it finishes cleanly without advancing.
++    outgoing.actionAtItemEnd = .pause
++    let outgoingCurrent = outgoing.currentItem
++    for item in outgoing.items() where item !== outgoingCurrent {
++      outgoing.remove(item)
++    }
++
++    fadingOutPlayer = outgoing
++    fadeOutStartVolume = startOutVolume
++    fadeInTargetVolume = targetInVolume
++    fadeDuration = actualFade
++    fadeStartTime = monotonicNow()
++    isCrossfading = true
++
++    playerItems = nextItems
++    previousTrackIndex = nextIndex
++    ref = nextPlayer
++    ref.volume = 0
++    setupPublisher()
++    registerTimeObserver()
++    ref.playImmediately(atRate: currentRate)
++
++    emitTrackChanged(previousIndex: oldIndex, currentIndex: nextIndex)
++    if isActiveForLockScreen {
++      MediaController.shared.updateNowPlayingInfo(for: self)
++    }
++
++    let timer = DispatchSource.makeTimerSource(queue: crossfadeQueue)
++    timer.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(4))
++    timer.setEventHandler { [weak self] in
++      self?.stepCrossfade()
++    }
++    fadeTimer = timer
++    timer.resume()
++  }
++
++  private func stepCrossfade() {
++    crossfadeLock.lock()
++    defer { crossfadeLock.unlock() }
++    guard isCrossfading, let outgoing = fadingOutPlayer else {
++      finishCrossfadeLocked()
++      return
++    }
++    let elapsed = monotonicNow() - fadeStartTime
++    let progress = min(1.0, max(0.0, elapsed / fadeDuration))
++    // Equal-power curve: constant perceived loudness across the transition (cos^2 + sin^2 = 1).
++    let angle = progress * (.pi / 2.0)
++    outgoing.volume = fadeOutStartVolume * Float(cos(angle))
++    ref.volume = fadeInTargetVolume * Float(sin(angle))
++
++    if progress >= 1.0 {
++      finishCrossfadeLocked()
++    }
++  }
++
++  private func finishCrossfadeLocked() {
++    fadeTimer?.cancel()
++    fadeTimer = nil
++    if let outgoing = fadingOutPlayer {
++      outgoing.pause()
++      outgoing.removeAllItems()
++      fadingOutPlayer = nil
++    }
++    if isCrossfading {
++      isCrossfading = false
++      ref.volume = fadeInTargetVolume
++      updateStatus(with: ["isCrossfading": false])
++    }
++  }
++
+   var volume: Float {
+-    get { ref.volume }
+-    set { ref.volume = newValue }
++    get {
++      crossfadeLock.lock()
++      defer { crossfadeLock.unlock() }
++      return isCrossfading ? fadeInTargetVolume : ref.volume
++    }
++    set {
++      crossfadeLock.lock()
++      defer { crossfadeLock.unlock() }
++      if isCrossfading {
++        fadeInTargetVolume = newValue
++      } else {
++        ref.volume = newValue
++      }
++    }
+   }
+ 
+   func resumePlayback() {
+@@ -413,17 +831,23 @@ public class AudioPlaylist: SharedRef<AVQueuePlayer>, Playable, LockScreenPlayab
+   }
+ 
+   public override func sharedObjectWillRelease() {
++    cancelCrossfade()
+     ref.currentItem?.cancelPendingSeeks()
+     owningRegistry?.remove(self)
+     cancellables.removeAll()
+ 
+     if let timeToken {
+-      ref.removeTimeObserver(timeToken)
++      (timeObserverOwner ?? ref).removeTimeObserver(timeToken)
++      self.timeToken = nil
++      self.timeObserverOwner = nil
+     }
+ 
      if let endObserver {
        NotificationCenter.default.removeObserver(endObserver)
      }
