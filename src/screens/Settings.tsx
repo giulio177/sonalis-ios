@@ -4,7 +4,6 @@ import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Cover } from '@/components/Cover';
 import { Menu, type MenuItem } from '@/components/Menu';
 import { Symbol } from '@/components/Symbol';
@@ -41,6 +40,8 @@ type CbrStatus = { enabled: boolean; running: boolean; pending: number; converte
 
 /** Every setting explained (why it exists, what it does), in the server repository. */
 const SETTINGS_GUIDE_URL = 'https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md';
+/** Support link from `.github/FUNDING.yml` in the server repository. */
+const BUY_ME_A_COFFEE_URL = 'https://buymeacoffee.com/giulio17';
 
 export type SettingsPageId = 'device' | 'preferences' | 'server' | 'library';
 
@@ -74,69 +75,90 @@ export function SettingsHome() {
   const pages = SETTINGS_PAGES.filter((page) => !page.admin || (user?.is_admin && !unreachable));
 
   return (
-    <SafeAreaView edges={['top']} style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Text style={styles.title}>{t('tabs.settings')}</Text>
-        {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
+    <ScrollView
+      style={{ flex: 1 }}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={styles.scroll}
+    >
+      {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
 
-        <Glass style={styles.profile}>
-          <Cover path={signedIn && user?.id ? `/api/jellyfin/user-image/${user.id}` : null} size={56} round />
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.profileName} numberOfLines={1}>
-              {user?.name ?? ''}
-            </Text>
-            <Text style={styles.profileRole}>{role}</Text>
+      <Glass liquid style={styles.profile}>
+        <Cover path={signedIn && user?.id ? `/api/jellyfin/user-image/${user.id}` : null} size={56} round />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={styles.profileName} numberOfLines={1}>
+            {user?.name ?? ''}
+          </Text>
+          <Text style={styles.profileRole}>{role}</Text>
+        </View>
+      </Glass>
+
+      <Glass liquid style={[styles.card, { marginTop: 22 }]}>
+        {pages.map((page, i) => (
+          <Pressable
+            key={page.id}
+            onPress={() => router.push(`/settings/${page.id}`)}
+            style={({ pressed }) => [styles.row, (i < pages.length - 1 || (signedIn && !unreachable)) && styles.rowBorder, pressed && styles.pressed]}
+          >
+            <View style={[styles.navIcon, { backgroundColor: page.color }]}>
+              <Symbol name={page.icon} fallback={page.fallback} size={17} color="#fff" />
+            </View>
+            <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t(page.title)}</Text>
+            <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+          </Pressable>
+        ))}
+        {signedIn && !unreachable ? (
+          <Pressable
+            onPress={() => {
+              router.back();
+              setTimeout(() => router.push('/stats'), 250);
+            }}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+          >
+            <View style={[styles.navIcon, { backgroundColor: '#5E5CE6' }]}>
+              <Symbol name="chart.bar.fill" fallback="stats-chart" size={17} color="#fff" />
+            </View>
+            <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t('stats.title')}</Text>
+            <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+          </Pressable>
+        ) : null}
+      </Glass>
+
+      <Section title={t('settings.help')}>
+        <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
+      </Section>
+
+      <Section title={t('settings.support')}>
+        <Pressable
+          onPress={() => Linking.openURL(BUY_ME_A_COFFEE_URL).catch(() => undefined)}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+        >
+          <View style={[styles.navIcon, { backgroundColor: '#FFDD00' }]}>
+            <Symbol name="cup.and.saucer.fill" fallback="cafe" size={16} color="#111111" />
           </View>
-        </Glass>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={styles.supportTitle} numberOfLines={1}>
+              {t('settings.buyMeACoffee')}
+            </Text>
+            <Text style={styles.supportSub} numberOfLines={1}>
+              {t('settings.buyMeACoffeeSub')}
+            </Text>
+          </View>
+          <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
+        </Pressable>
+      </Section>
 
-        <Glass style={[styles.card, { marginTop: 22 }]}>
-          {pages.map((page, i) => (
-            <Pressable
-              key={page.id}
-              onPress={() => router.push(`/settings/${page.id}`)}
-              style={({ pressed }) => [styles.row, (i < pages.length - 1 || (signedIn && !unreachable)) && styles.rowBorder, pressed && styles.pressed]}
-            >
-              <View style={[styles.navIcon, { backgroundColor: page.color }]}>
-                <Symbol name={page.icon} fallback={page.fallback} size={17} color="#fff" />
-              </View>
-              <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t(page.title)}</Text>
-              <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
-            </Pressable>
-          ))}
-          {signedIn && !unreachable ? (
-            <Pressable
-              onPress={() => {
-                router.back();
-                setTimeout(() => router.push('/stats'), 250);
-              }}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-            >
-              <View style={[styles.navIcon, { backgroundColor: '#5E5CE6' }]}>
-                <Symbol name="chart.bar.fill" fallback="stats-chart" size={17} color="#fff" />
-              </View>
-              <Text style={[styles.rowLabel, styles.rowLabelFill]}>{t('stats.title')}</Text>
-              <Symbol name="chevron.right" fallback="chevron-forward" size={13} color={colors.textTertiary} />
-            </Pressable>
-          ) : null}
-        </Glass>
-
-        <Section title={t('settings.help')}>
-          <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
-        </Section>
-
-        <AccentButton
-          label={t('settings.signOut')}
-          icon="log-out-outline"
-          variant="glass"
-          onPress={() => {
-            usePlayer.getState().stop();
-            useAuth.getState().logout();
-          }}
-          style={{ marginTop: 24 }}
-        />
-        <BuildInfo />
-      </ScrollView>
-    </SafeAreaView>
+      <AccentButton
+        label={t('settings.signOut')}
+        icon="log-out-outline"
+        variant="glass"
+        onPress={() => {
+          usePlayer.getState().stop();
+          useAuth.getState().logout();
+        }}
+        style={{ marginTop: 24 }}
+      />
+      <BuildInfo />
+    </ScrollView>
   );
 }
 
@@ -193,7 +215,9 @@ function Section({ title, footer, children }: { title: string; footer?: string; 
   return (
     <View>
       <Text style={styles.group}>{title}</Text>
-      <Glass style={styles.card}>{children}</Glass>
+      <Glass liquid style={styles.card}>
+        {children}
+      </Glass>
       {footer ? <Text style={styles.footer}>{footer}</Text> : null}
     </View>
   );
@@ -793,10 +817,11 @@ function DownloadsSection() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, paddingBottom: 80, gap: 6 },
-  pageScroll: { padding: 16, paddingTop: 0, paddingBottom: 80, gap: 6 },
-  title: { color: colors.text, fontSize: 34, fontWeight: '800', marginBottom: 10 },
-  navIcon: { width: 30, height: 30, borderRadius: 7, alignItems: 'center', justifyContent: 'center' },
+  scroll: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 80, gap: 6 },
+  pageScroll: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 80, gap: 6 },
+  navIcon: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  supportTitle: { color: colors.text, fontSize: 16, fontWeight: '500' },
+  supportSub: { color: colors.textSecondary, fontSize: 13, marginTop: 1 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14 },
   profileName: { color: colors.text, fontSize: 20, fontWeight: '700' },
   profileRole: { color: colors.textSecondary, fontSize: 14, marginTop: 2 },

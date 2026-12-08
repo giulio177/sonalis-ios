@@ -46,12 +46,33 @@ export function useBackdropStyle() {
   };
 }
 
-/** Frosted glass surface with a hairline border. */
-export function Glass({ children, style, intensity = 30 }: { children?: ReactNode; style?: StyleProp<ViewStyle>; intensity?: number }) {
+/** Frosted glass surface with a hairline border (`liquid` adds an elevated specular rim and soft sheen). */
+export function Glass({
+  children,
+  style,
+  intensity,
+  liquid = false,
+}: {
+  children?: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  intensity?: number;
+  liquid?: boolean;
+}) {
   return (
-    <View style={[styles.glass, style]}>
-      <BlurView intensity={intensity} tint="dark" style={StyleSheet.absoluteFill} />
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.glassFill }]} />
+    <View style={[styles.glass, liquid && styles.liquidGlass, style]}>
+      <BlurView intensity={intensity ?? (liquid ? 48 : 30)} tint="dark" style={StyleSheet.absoluteFill} />
+      {liquid ? (
+        <LinearGradient
+          colors={['rgba(255,255,255,0.11)', 'rgba(255,255,255,0.04)', 'rgba(255,255,255,0.02)']}
+          locations={[0, 0.45, 1]}
+          start={{ x: 0.2, y: 0 }}
+          end={{ x: 0.8, y: 1 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      ) : (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.glassFill }]} />
+      )}
       {children}
     </View>
   );
@@ -202,6 +223,11 @@ export const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.glassBorder,
     overflow: 'hidden',
+  },
+  liquidGlass: {
+    borderRadius: 22,
+    borderColor: 'rgba(255,255,255,0.14)',
+    borderTopColor: 'rgba(255,255,255,0.24)',
   },
   button: { borderRadius: radius.pill, overflow: 'hidden' },
   buttonFill: { borderRadius: radius.pill, minHeight: 46, justifyContent: 'center', paddingHorizontal: 20 },

@@ -333,23 +333,8 @@ export default function StatsScreen() {
                   </View>
                 </View>
 
-                {/* Time-of-day stacked bar */}
-                <View style={styles.todBar}>
-                  {TOD_ORDER.map((k, i) => {
-                    const pct = data.habits.time_of_day[k]?.pct ?? 0;
-                    if (!pct) return null;
-                    const alpha = [0.45, 0.65, 0.9, 0.3][i];
-                    return <View key={k} style={{ flex: pct, backgroundColor: withAlpha(accent, alpha) }} />;
-                  })}
-                </View>
-                <View style={styles.todLegend}>
-                  {TOD_ORDER.map((k) => (
-                    <View key={k} style={styles.todItem}>
-                      <Text style={styles.todName}>{t(`stats.todShort.${k}`)}</Text>
-                      <Text style={styles.todPct}>{data.habits.time_of_day[k]?.pct ?? 0}%</Text>
-                    </View>
-                  ))}
-                </View>
+                {/* Time-of-day stacked bar with slice-centered labels */}
+                <TimeOfDayBar timeOfDay={data.habits.time_of_day} accent={accent} t={t} />
 
                 {/* Weekday mini bars */}
                 <View style={styles.weekdayRow}>
@@ -415,10 +400,136 @@ export default function StatsScreen() {
   );
 }
 
+const TOD_ALPHA = [0.42, 0.68, 0.95, 0.28];
+
+/**
+ * Stacked time-of-day bar whose labels center beneath their own slice and gently push apart
+ * whenever two adjacent slices are narrow enough that their labels would otherwise overlap.
+ */
+function TimeOfDayBar({
+  timeOfDay,
+  accent,
+  t,
+}: {
+  timeOfDay: ListeningStats['habits']['time_of_day'];
+  accent: string;
+  t: (key: string) => string;
+}) {
+  const [barWidth, setBarWidth] = useState(0);
+  const [widths, setWidths] = useState<Partial<Record<TimeOfDayKey, number>>>({});
+
+  const positions = useMemo(() => {
+    if (barWidth <= 0) return null;
+    const itemWidths = TOD_ORDER.map((k) => widths[k] ?? 54);
+    const activePcts = TOD_ORDER.map((k) => Math.max(0, timeOfDay[k]?.pct ?? 0));
+    const totalPct = activePcts.reduce((s, p) => s + p, 0);
+    if (totalPct <= 0) return null;
+
+    const gapPx = 2;
+    const activeCount = activePcts.filter((p) => p > 0).length;
+    const usableW = Math.max(1, barWidth - Math.max(0, activeCount - 1) * gapPx);
+
+    // Compute the horizontal center of each slice along the bar.
+    const centers: number[] = [];
+    let cursor = 0;
+    for (let i = 0; i < TOD_ORDER.length; i++) {
+      const pct = activePcts[i];
+      if (pct > 0) {
+        const sw = (pct / totalPct) * usableW;
+        centers.push(cursor + sw / 2);
+        cursor += sw + gapPx;
+      } else {
+        centers.push(Math.min(barWidth, cursor));
+      }
+    }
+
+    const minGap = 6;
+    const lefts = centers.map((cx, i) => cx - itemWidths[i] / 2);
+    // Forward pass: keep inside left edge and avoid overlapping previous label.
+    lefts[0] = Math.max(0, lefts[0]);
+    for (let i = 1; i < lefts.length; i++) {
+      lefts[i] = Math.max(lefts[i], lefts[i - 1] + itemWidths[i - 1] + minGap);
+    }
+    // Backward pass: keep inside right edge and push left cleanly if needed.
+    const last = lefts.length - 1;
+    lefts[last] = Math.min(barWidth - itemWidths[last], lefts[last]);
+    for (let i = last - 1; i >= 0; i--) {
+      lefts[i] = Math.min(lefts[i], lefts[i + 1] - itemWidths[i] - minGap);
+    }
+    // Extreme narrow fallback: distribute evenly if labels + gaps exceed container width.
+    if (lefts[0] < 0) {
+      const totalW = itemWidths.reduce((s, w) => s + w, 0);
+      const step = Math.max(2, (barWidth - totalW) / Math.max(1, lefts.length - 1));
+      let x = 0;
+      for (let i = 0; i < lefts.length; i++) {
+        lefts[i] = x;
+        x += itemWidths[i] + step;
+      }
+    }
+    return lefts;
+  }, [barWidth, widths, timeOfDay]);
+
+  return (
+    <View onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}>
+      <View style={styles.todBar}>
+        {TOD_ORDER.map((k, i) => {
+          const pct = timeOfDay[k]?.pct ?? 0;
+          if (!pct) return null;
+          return <View key={k} style={{ flex: pct, backgroundColor: withAlpha(accent, TOD_ALPHA[i]) }} />;
+        })}
+      </View>
+      <View style={styles.todLegend}>
+        {TOD_ORDER.map((k, i) => (
+          <View
+            key={k}
+            onLayout={(e) => {
+              const w = Math.ceil(e.nativeEvent.layout.width);
+              setWidths((prev) => (prev[k] === w ? prev : { ...prev, [k]: w }));
+            }}
+            style={[
+              styles.todItem,
+              positions ? { position: 'absolute', left: positions[i], top: 0 } : { opacity: 0, position: 'absolute', left: 0, top: 0 },
+            ]}
+          >
+            <View style={styles.todLabelRow}>
+              <View style={[styles.todDot, { backgroundColor: withAlpha(accent, TOD_ALPHA[i]) }]} />
+              <Text numberOfLines={1} style={styles.todName}>
+                {t(`stats.todShort.${k}`)}
+              </Text>
+            </View>
+            <Text style={styles.todPct}>{timeOfDay[k]?.pct ?? 0}%</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function TimelineChart({ buckets, accent, locale }: { buckets: ListeningStats['timeline']; accent: string; locale: string }) {
+  const [axisWidth, setAxisWidth] = useState(0);
   const maxMin = Math.max(0.1, ...buckets.map((b) => b.minutes));
   const peakIdx = buckets.reduce((best, b, i) => (b.minutes > buckets[best].minutes ? i : best), 0);
-  const labelEvery = buckets.length > 14 ? 5 : 1;
+  const dense = buckets.length > 14;
+
+  const formatTick = (b: ListeningStats['timeline'][number]) => {
+    if (b.kind === 'month' && b.month) return shortMonthLabel(b.month, locale).slice(0, 3);
+    if (b.kind === 'year' && b.year) return String(b.year);
+    if (buckets.length <= 7 && b.weekday !== undefined) return shortWeekdayLabel(b.weekday, locale).slice(0, 3);
+    if (b.day !== undefined) return String(b.day);
+    return '';
+  };
+
+  // For dense charts (e.g. 30-day month), pick 6 evenly spaced ticks so 2-digit day numbers never truncate.
+  const tickIndices = useMemo(() => {
+    if (!dense) return buckets.map((_, i) => i);
+    const count = 6;
+    const out: number[] = [];
+    for (let k = 0; k < count; k++) {
+      const idx = Math.round((k * (buckets.length - 1)) / (count - 1));
+      if (!out.includes(idx)) out.push(idx);
+    }
+    return out;
+  }, [buckets, dense]);
 
   return (
     <View style={styles.chartWrap}>
@@ -426,13 +537,6 @@ function TimelineChart({ buckets, accent, locale }: { buckets: ListeningStats['t
         {buckets.map((b, i) => {
           const h = b.minutes > 0 ? Math.max(4, Math.round((b.minutes / maxMin) * 92)) : 2;
           const isPeak = i === peakIdx && b.minutes > 0;
-          let label = '';
-          if (i % labelEvery === 0 || i === buckets.length - 1) {
-            if (b.kind === 'month' && b.month) label = shortMonthLabel(b.month, locale).slice(0, 3);
-            else if (b.kind === 'year' && b.year) label = String(b.year);
-            else if (buckets.length <= 7 && b.weekday !== undefined) label = shortWeekdayLabel(b.weekday, locale).slice(0, 3);
-            else if (b.day !== undefined) label = String(b.day);
-          }
           return (
             <View key={b.key} style={styles.chartCol}>
               <View style={styles.chartBarSlot}>
@@ -446,13 +550,53 @@ function TimelineChart({ buckets, accent, locale }: { buckets: ListeningStats['t
                   ]}
                 />
               </View>
-              <Text numberOfLines={1} style={[styles.chartLbl, isPeak && { color: colors.text, fontWeight: '700' }]}>
-                {label}
-              </Text>
             </View>
           );
         })}
       </View>
+
+      {dense ? (
+        <View style={styles.chartAxis} onLayout={(e) => setAxisWidth(e.nativeEvent.layout.width)}>
+          {axisWidth > 0
+            ? tickIndices.map((idx, pos) => {
+                const tickW = 28;
+                const center = ((idx + 0.5) / buckets.length) * axisWidth;
+                const isFirst = pos === 0;
+                const isLast = pos === tickIndices.length - 1;
+                const left = isFirst ? 0 : isLast ? axisWidth - tickW : Math.max(0, Math.min(axisWidth - tickW, center - tickW / 2));
+                const isPeak = idx === peakIdx && buckets[idx].minutes > 0;
+                return (
+                  <Text
+                    key={buckets[idx].key}
+                    numberOfLines={1}
+                    style={[
+                      styles.chartAxisTick,
+                      {
+                        left,
+                        width: tickW,
+                        textAlign: isFirst ? 'left' : isLast ? 'right' : 'center',
+                      },
+                      isPeak && { color: colors.text, fontWeight: '700' },
+                    ]}
+                  >
+                    {formatTick(buckets[idx])}
+                  </Text>
+                );
+              })
+            : null}
+        </View>
+      ) : (
+        <View style={styles.chartAxisRow}>
+          {buckets.map((b, i) => {
+            const isPeak = i === peakIdx && b.minutes > 0;
+            return (
+              <Text key={b.key} numberOfLines={1} style={[styles.chartLbl, { flex: 1, textAlign: 'center' }, isPeak && { color: colors.text, fontWeight: '700' }]}>
+                {formatTick(b)}
+              </Text>
+            );
+          })}
+        </View>
+      )}
     </View>
   );
 }
@@ -493,11 +637,14 @@ const styles = StyleSheet.create({
   sectionAction: { fontSize: 14, fontWeight: '600' },
   chartCard: { borderRadius: 16, padding: 14 },
   chartWrap: { paddingTop: 4 },
-  chartBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: 112 },
+  chartBars: { flexDirection: 'row', alignItems: 'flex-end', gap: 3, height: 92 },
   chartCol: { flex: 1, alignItems: 'center' },
   chartBarSlot: { height: 92, justifyContent: 'flex-end', width: '100%', alignItems: 'center' },
   chartBar: { width: '75%', maxWidth: 16, borderRadius: 4 },
-  chartLbl: { color: colors.textTertiary, fontSize: 10, marginTop: 5, fontVariant: ['tabular-nums'] },
+  chartAxis: { position: 'relative', height: 18, marginTop: 6 },
+  chartAxisTick: { position: 'absolute', top: 0, color: colors.textTertiary, fontSize: 10, fontVariant: ['tabular-nums'] },
+  chartAxisRow: { flexDirection: 'row', gap: 3, marginTop: 6 },
+  chartLbl: { color: colors.textTertiary, fontSize: 10, fontVariant: ['tabular-nums'] },
   chartFoot: { color: colors.textSecondary, fontSize: 12, marginTop: 10 },
   listCard: { borderRadius: 16, overflow: 'hidden' },
   rankRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
@@ -518,8 +665,10 @@ const styles = StyleSheet.create({
   habitLabel: { color: colors.textSecondary, fontSize: 12, fontWeight: '600' },
   habitBig: { color: colors.text, fontSize: 18, fontWeight: '800', marginTop: 2 },
   todBar: { flexDirection: 'row', height: 10, borderRadius: 5, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.08)', gap: 2 },
-  todLegend: { flexDirection: 'row', justifyContent: 'space-between' },
+  todLegend: { position: 'relative', height: 34, marginTop: 10 },
   todItem: { alignItems: 'center' },
+  todLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  todDot: { width: 6, height: 6, borderRadius: 3 },
   todName: { color: colors.textTertiary, fontSize: 11 },
   todPct: { color: colors.text, fontSize: 13, fontWeight: '700', marginTop: 1, fontVariant: ['tabular-nums'] },
   weekdayRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 6, paddingTop: 4 },

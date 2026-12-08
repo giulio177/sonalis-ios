@@ -81,6 +81,8 @@ type PlayerState = {
 
 let playlist: AudioPlaylist | null = null;
 let lockScreenActive = false;
+let lockScreenKey: string | null = null;
+const LOCK_SCREEN_OPTIONS = { showNextTrack: true, showPreviousTrack: true };
 /** Position of a restored song, applied on the first play (the native player is not loaded before). */
 let pendingSeek: number | null = null;
 /** A restored queue has not played yet: the first play starts the lock screen and the history entry. */
@@ -324,6 +326,8 @@ function getPlaylist() {
       if (status.playing) {
         clearStarting();
         sessionUpdatedAt = Date.now();
+        const activeItem = usePlayer.getState().queue[status.currentIndex];
+        if (activeItem && lockScreenKey !== activeItem.key) updateLockScreen();
       }
       const duration = songDuration(status.currentIndex, status.duration);
       crossfade.check(status.currentTime, duration, status.playing, status.isBuffering, status.currentIndex);
@@ -556,16 +560,15 @@ async function updateLockScreen() {
   const { queue, index } = usePlayer.getState();
   const item = queue[index];
   if (!item || !playlist) return;
+  lockScreenKey = item.key;
   const metadata = { title: item.title, artist: item.artist, albumTitle: item.album };
-  if (!lockScreenActive) {
-    playlist.setActiveForLockScreen(true, metadata, { showNextTrack: true, showPreviousTrack: true });
-    lockScreenActive = true;
-  } else {
-    playlist.updateLockScreenMetadata(metadata);
-  }
+  // Always call setActiveForLockScreen rather than updateLockScreenMetadata: native updateLockScreenMetadata
+  // silently no-ops if isActiveForLockScreen or MediaController.activePlayable ever dropped out of sync.
+  playlist.setActiveForLockScreen(true, metadata, LOCK_SCREEN_OPTIONS);
+  lockScreenActive = true;
   const artworkUrl = await artworkFor(item);
   if (artworkUrl && usePlayer.getState().queue[usePlayer.getState().index]?.key === item.key) {
-    playlist.updateLockScreenMetadata({ ...metadata, artworkUrl });
+    playlist.setActiveForLockScreen(true, { ...metadata, artworkUrl }, LOCK_SCREEN_OPTIONS);
   }
 }
 
@@ -828,6 +831,7 @@ function unloadNative() {
     playlist.clear();
     if (lockScreenActive) playlist.clearLockScreenControls();
     lockScreenActive = false;
+    lockScreenKey = null;
   }
   nativeLoaded = false;
   parked = null;
@@ -882,6 +886,7 @@ function load(items: QueueItem[], start: number, startAt = 0) {
   restoredIdle = false;
   const current = items[start];
   usePlayer.setState({ queue: items, index: start, position: startAt, duration: current?.duration ?? 0, remote: null });
+  updateLockScreen();
   lastStartPromise = prepareAudio().then(async () => {
     if (seq !== playSeq) return;
     pl.skipTo(start);
@@ -1020,8 +1025,10 @@ export const usePlayer = create<PlayerState>((set, get) => ({
     const pl = getPlaylist();
     lastStartPromise = prepareAudio().then(() => {
       if (seq !== playSeq) return;
+      const sameIndex = pl.currentIndex === i;
       pl.skipTo(i);
       pl.play();
+      if (sameIndex) onTrackStart();
     });
   },
 
@@ -1069,6 +1076,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
           pl.seekTo(seekTarget);
         }
         if (wasRestoredIdle) onTrackStart();
+        else if (current && lockScreenKey !== current.key) updateLockScreen();
       });
     }
   },

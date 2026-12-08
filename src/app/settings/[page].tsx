@@ -1,10 +1,8 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { StyleSheet, Text } from 'react-native';
-import { colors } from '@/lib/theme';
 import { SETTINGS_PAGES, SettingsPage, type SettingsPageId } from '@/screens/Settings';
 
-/** A settings page: its name sits next to the back button (not a large title), which keeps vertical space. */
+/** A settings sub-page: uses the native Liquid Glass header with back button, centered title, and scroll-edge blur. */
 export default function SettingsPageRoute() {
   const { t } = useTranslation();
   const { page } = useLocalSearchParams<{ page: string }>();
@@ -14,18 +12,12 @@ export default function SettingsPageRoute() {
     <>
       <Stack.Screen
         options={{
-          title: '',
+          title,
+          headerLargeTitle: false,
           headerBackVisible: true,
-          unstable_headerLeftItems: () => [
-            { type: 'custom', element: <Text style={styles.title}>{title}</Text>, hidesSharedBackground: true },
-          ],
         }}
       />
       {entry ? <SettingsPage page={entry.id as SettingsPageId} /> : null}
     </>
   );
 }
-
-const styles = StyleSheet.create({
-  title: { color: colors.text, fontSize: 19, fontWeight: '700', marginLeft: 4 },
-});
