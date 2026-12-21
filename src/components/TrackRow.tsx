@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { memo, useRef } from 'react';
+import { memo, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
@@ -9,6 +9,7 @@ import { formatTime } from '@/lib/format';
 import { success } from '@/lib/haptics';
 import { albumCoverPath, ApiError, authHeaders } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { openTrackAlbum, openTrackArtist } from '@/lib/locate';
 import { localCoverUri, useOffline } from '@/lib/offline';
 import { openAddToPlaylist } from '@/lib/playlistPicker';
 import { usePlayer } from '@/lib/player';
@@ -77,11 +78,13 @@ export function trackMenuItems(
       },
     });
   }
-  if (track.album_id) {
-    items.push({ id: 'album', title: t('track.goToAlbum'), systemImage: 'square.stack', group: 1, run: () => navigate(`/album/${track.album_id}`) });
+  const canResolveOnline = status === 'signedIn' && !!user && !user.is_guest && !useAuth.getState().unreachable && /^[0-9a-f]{32}$/.test(track.id);
+  const offlineTrack = offline.tracks[track.id];
+  if (track.album_id || offlineTrack?.album_id || canResolveOnline) {
+    items.push({ id: 'album', title: t('track.goToAlbum'), systemImage: 'square.stack', group: 1, run: () => void openTrackAlbum(track, navigate) });
   }
-  if (track.artist_id) {
-    items.push({ id: 'artist', title: t('track.goToArtist'), systemImage: 'music.microphone', group: 1, run: () => navigate(`/artist/${track.artist_id}`) });
+  if (track.artist_id || offlineTrack?.artist_id || (canResolveOnline && !!track.artist)) {
+    items.push({ id: 'artist', title: t('track.goToArtist'), systemImage: 'music.microphone', group: 1, run: () => void openTrackArtist(track, navigate) });
   }
   items.push(
     saved
@@ -107,12 +110,21 @@ export function trackMenuItems(
       },
     });
   }
+  if (status === 'signedIn' && user?.is_admin && !useAuth.getState().unreachable && /^[0-9a-f]{32}$/.test(track.id)) {
+    items.push({
+      id: 'editAudio', title: t('audioEdit.title'), systemImage: 'waveform', group: 3,
+      run: () => router.push({ pathname: '/audio-editor', params: { id: track.id, title: track.title } }),
+    });
+  }
   return items;
 }
 
 type Props = {
   track: LibraryTrack;
-  onPress: () => void;
+  onPress?: () => void;
+  /** Stable indexed handler for virtualized lists (keeps React.memo effective). */
+  onSelect?: (index: number) => void;
+  index?: number;
   /** Album lists show the track number instead of the cover. */
   showNumber?: boolean;
   /** Set on a playlist page: the menu offers to remove the song from it. */
@@ -173,56 +185,97 @@ function QueueSwipe({ track, children }: { track: LibraryTrack; children: React.
   );
 }
 
-export const TrackRow = memo(function TrackRow({ track, onPress, showNumber, playlistId, highlighted }: Props) {
-  const { t } = useTranslation();
-  const current = usePlayer((s) => s.queue[s.index]?.id === track.id);
-  const offline = useOffline((s) => s.tracks[track.id]);
-  const { accent } = useAccent();
-  const localCover = offline ? localCoverUri(offline) : null;
-  const fallbackCover = albumCoverPath(track.album_id);
-  const items = trackMenuItems(track, t, { playlistId });
-  const previewImages = coverCandidateUrls(track.cover_url, localCover, fallbackCover);
+export const TrackRow = memo(
+  function TrackRow({ track, onPress, onSelect, index, showNumber, playlistId, highlighted }: Props) {
+    const { t } = useTranslation();
+    const current = usePlayer((s) => s.queue[s.index]?.id === track.id);
+    const offline = useOffline((s) => s.tracks[track.id]);
+    const saved = !!offline;
+    const authStatus = useAuth((s) => s.status);
+    const isAdmin = useAuth((s) => !!s.user?.is_admin);
+    const isGuest = useAuth((s) => !!s.user?.is_guest);
+    const unreachable = useAuth((s) => s.unreachable);
+    const { accent } = useAccent();
+    const handlePress = useCallback(() => {
+      if (onSelect && index !== undefined) onSelect(index);
+      else onPress?.();
+    }, [onPress, onSelect, index]);
 
-  return (
-    <ContextMenu
-      items={items}
-      previewTitle={track.title}
-      previewSubtitle={track.artist}
-      previewImages={previewImages}
-      previewHeaders={authHeaders()}
-      onPreviewPress={onPress}
-    >
-      <QueueSwipe track={track}>
-        <Pressable
-          onPress={onPress}
-          onLongPress={
-            hasNativeContextMenu ? undefined : () => showActionSheet(items, t('common.cancel'), track.title, track.artist)
-          }
-          style={({ pressed }) => [styles.row, highlighted && { backgroundColor: withAlpha(accent, 0.18) }, pressed && styles.pressed]}
-        >
-          {showNumber ? (
-            <Text style={[styles.number, current && { color: accent }]}>{track.index_number ?? '·'}</Text>
-          ) : (
-            <Cover path={track.cover_url} local={localCover} fallback={fallbackCover} size={48} />
-          )}
-          <View style={styles.meta}>
-            <Text numberOfLines={1} style={[styles.title, current && { color: accent }]}>
-              {track.title}
-            </Text>
-            <Text numberOfLines={1} style={styles.artist}>
-              {track.artist}
-              {showNumber ? '' : track.album ? ` · ${track.album}` : ''}
-            </Text>
-          </View>
-          <View style={styles.trailing}>
-            <DownloadBadge id={track.id} />
-            <Text style={styles.duration}>{formatTime(track.duration_sec)}</Text>
-          </View>
-        </Pressable>
-      </QueueSwipe>
-    </ContextMenu>
-  );
-});
+    const localCover = offline ? localCoverUri(offline) : null;
+    const fallbackCover = albumCoverPath(track.album_id);
+    const items = useMemo(
+      () => trackMenuItems(track, t, { playlistId }),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [track, t, playlistId, saved, authStatus, isAdmin, isGuest, unreachable],
+    );
+    const previewImages = useMemo(
+      () => coverCandidateUrls(track.cover_url, localCover, fallbackCover),
+      [track.cover_url, localCover, fallbackCover],
+    );
+    const token = useAuth((s) => s.token);
+    const previewHeaders = useMemo(
+      () => (token ? { ...authHeaders(), Authorization: `Bearer ${token}` } : authHeaders()),
+      [token],
+    );
+
+    return (
+      <ContextMenu
+        items={items}
+        previewTitle={track.title}
+        previewSubtitle={track.artist}
+        previewImages={previewImages}
+        previewHeaders={previewHeaders}
+        onPreviewPress={handlePress}
+      >
+        <QueueSwipe track={track}>
+          <Pressable
+            onPress={handlePress}
+            onLongPress={
+              hasNativeContextMenu ? undefined : () => showActionSheet(items, t('common.cancel'), track.title, track.artist)
+            }
+            style={({ pressed }) => [styles.row, highlighted && { backgroundColor: withAlpha(accent, 0.18) }, pressed && styles.pressed]}
+          >
+            {showNumber ? (
+              <Text style={[styles.number, current && { color: accent }]}>{track.index_number ?? '·'}</Text>
+            ) : (
+              <Cover path={track.cover_url} local={localCover} fallback={fallbackCover} size={48} />
+            )}
+            <View style={styles.meta}>
+              <Text numberOfLines={1} style={[styles.title, current && { color: accent }]}>
+                {track.title}
+              </Text>
+              <Text numberOfLines={1} style={styles.artist}>
+                {track.artist}
+                {showNumber ? '' : track.album ? ` · ${track.album}` : ''}
+              </Text>
+            </View>
+            <View style={styles.trailing}>
+              <DownloadBadge id={track.id} />
+              <Text style={styles.duration}>{formatTime(track.duration_sec)}</Text>
+            </View>
+          </Pressable>
+        </QueueSwipe>
+      </ContextMenu>
+    );
+  },
+  (prev, next) =>
+    prev.track.id === next.track.id &&
+    prev.track.title === next.track.title &&
+    prev.track.artist === next.track.artist &&
+    prev.track.album === next.track.album &&
+    prev.track.album_id === next.track.album_id &&
+    prev.track.artist_id === next.track.artist_id &&
+    prev.track.duration_sec === next.track.duration_sec &&
+    prev.track.cover_url === next.track.cover_url &&
+    prev.track.index_number === next.track.index_number &&
+    prev.track.playlist_entry_id === next.track.playlist_entry_id &&
+    prev.showNumber === next.showNumber &&
+    prev.playlistId === next.playlistId &&
+    prev.highlighted === next.highlighted &&
+    prev.index === next.index &&
+    prev.onSelect === next.onSelect &&
+    prev.onPress === next.onPress,
+);
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 8, gap: 12, minHeight: 60 },

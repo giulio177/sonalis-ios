@@ -1,6 +1,8 @@
+import { ReplayLink } from '@/components/ReplayLink';
+import { readKey, writeKey } from '@/lib/keychain';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, Stack } from 'expo-router';
-import { useMemo } from 'react';
+import { router, Stack, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { CatalogRow } from '@/components/CatalogRow';
@@ -44,6 +46,27 @@ export default function Home() {
   const isGuest = useAuth((s) => !!s.user?.is_guest);
   const tzOffset = useMemo(() => new Date().getTimezoneOffset(), []);
   const spotlightYear = useMemo(() => wrappedSpotlightYear(), []);
+  const opened = useRef<string | null>(null);
+  const account = useAuth((s) => s.user?.id);
+  const replayKey = account && spotlightYear ? `replay.${account}.${spotlightYear}` : null;
+  const [visibleReplay, setVisibleReplay] = useState<string | null>(null);
+  useEffect(() => {
+    if (!replayKey) return;
+    let active = true;
+    readKey(replayKey).then((seen) => {
+      if (active) setVisibleReplay(seen ? null : replayKey);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [replayKey]);
+  // Keep the native source mounted until the return animation has landed.
+  useFocusEffect(useCallback(() => {
+    if (!replayKey || opened.current !== replayKey) return;
+    const timeout = setTimeout(() => {
+      opened.current = null;
+      setVisibleReplay(null);
+    }, 650);
+    return () => clearTimeout(timeout);
+  }, [replayKey]));
   const statsQuery = useMemo(() => ({ period: 'month', tz_offset: tzOffset }), [tzOffset]);
   const plays = useApi<Play[]>(unreachable || isGuest ? null : '/api/history/plays', { limit: 60 });
   const monthStats = useApi<ListeningStats>(unreachable || isGuest ? null : '/api/stats/listening', statsQuery);
@@ -60,11 +83,14 @@ export default function Home() {
     for (const play of plays.data ?? []) {
       if (play.source === 'preview' || !JELLYFIN_ID.test(play.track_id) || seen.has(play.track_id)) continue;
       seen.add(play.track_id);
+      const saved = useOffline.getState().tracks[play.track_id];
       tracks.push({
         id: play.track_id,
         title: play.title,
         artist: play.artist,
+        artist_id: saved?.artist_id ?? null,
         album: play.album,
+        album_id: saved?.album_id ?? null,
         duration_sec: play.duration,
         stream_url: `/api/jellyfin/stream/${play.track_id}`,
         cover_url: play.cover_url || `/api/jellyfin/image/${play.track_id}`,
@@ -112,30 +138,29 @@ export default function Home() {
           </View>
         ) : null}
 
-        {!isGuest && spotlightYear && hasStats ? (
-          <Pressable
-            onPress={() => {
-              tap();
-              router.push({ pathname: '/wrapped', params: { period: 'year', year: String(spotlightYear) } });
-            }}
-            style={({ pressed }) => [styles.spotlightCard, pressed && { opacity: 0.85 }]}
-          >
-            <LinearGradient
-              colors={[withAlpha(accent, 0.45), withAlpha(accent, 0.14)]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.spotlightGradient}
-            >
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.spotlightKicker}>{t('stats.replayKicker')}</Text>
-                <Text style={styles.spotlightTitle}>{t('stats.yearEndTitle', { year: spotlightYear })}</Text>
-                <Text style={styles.spotlightSub}>{t('stats.replaySubtitle')}</Text>
-              </View>
-              <View style={[styles.spotlightPlay, { backgroundColor: accent }]}>
-                <Symbol name="play.fill" fallback="play" size={16} color="#fff" />
-              </View>
-            </LinearGradient>
-          </Pressable>
+        {!isGuest && spotlightYear && hasStats && replayKey && visibleReplay === replayKey ? (
+          <ReplayLink period="year" year={spotlightYear} onOpen={() => {
+            opened.current = replayKey;
+            writeKey(replayKey, 'seen').catch(() => {});
+          }}>
+            <Pressable collapsable={false} style={styles.spotlightCard}>
+              <LinearGradient
+                colors={[withAlpha(accent, 0.45), withAlpha(accent, 0.14)]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.spotlightGradient}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.spotlightKicker}>{t('stats.replayKicker')}</Text>
+                  <Text style={styles.spotlightTitle}>{t('stats.yearEndTitle', { year: spotlightYear })}</Text>
+                  <Text style={styles.spotlightSub}>{t('stats.replaySubtitle')}</Text>
+                </View>
+                <View style={[styles.spotlightPlay, { backgroundColor: accent }]}>
+                  <Symbol name="play.fill" fallback="play" size={16} color="#fff" />
+                </View>
+              </LinearGradient>
+            </Pressable>
+          </ReplayLink>
         ) : null}
 
         {recent.length ? (

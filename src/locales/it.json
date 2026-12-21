@@ -1,4 +1,33 @@
 {
+  "diagnostics": {
+    "section": "Sviluppatore",
+    "title": "Registro audio",
+    "hint": "Eventi più recenti in alto, orari UTC. I dati tecnici restano su questo iPhone finché non li condividi. Gli eventi più vecchi vengono eliminati automaticamente.",
+    "refresh": "Aggiorna",
+    "share": "Condividi",
+    "clear": "Cancella",
+    "confirm": "Cancellare il registro audio?",
+    "empty": "Nessun evento."
+  },
+  "audioEdit": {
+    "position": "Posizione di ascolto",
+    "title": "Modifica audio",
+    "selection": "Parte da tenere",
+    "trim": "Salva ritaglio",
+    "replace": "Sostituisci da YouTube",
+    "hint": "Incolla il link di un video per sostituire l’audio e mantenere i tag e la copertina del brano.",
+    "warning": "Il file cambierà per tutti. Il server conserva una copia per 30 giorni. Dopo la modifica scarica di nuovo le copie offline.",
+    "saved": "Ritaglio salvato",
+    "queued": "Sostituzione in coda. Segui i progressi in Cerca.",
+    "serverTooOld": "Il server non supporta ancora la sostituzione da YouTube. Aggiorna Sonalis sul server.",
+    "unavailable": "File non disponibile. Controlla la libreria e la versione del server.",
+    "short": "Mantieni almeno 5 secondi.",
+    "catalog": "Durata da catalogo · {{time}}",
+    "start": "Inizio",
+    "end": "Fine",
+    "preview": "Ascolta selezione",
+    "last": "Ultimi 5 secondi"
+  },
   "common": {
     "retry": "Riprova",
     "cancel": "Annulla",
@@ -446,7 +475,7 @@
     "serverTooOld": "Il server non supporta ancora i link YouTube. Aggiorna Sonalis sul server.",
     "failed": "Impossibile leggere il link.",
     "alreadyInLibrary": "Già nella tua libreria",
-    "checkFields": "Controlla titolo e artista presi dal video: il file e i suoi tag li usano.",
+    "checkFields": "Verifica i metadati trovati. L’audio verrà scaricato dal video che hai indicato.",
     "songTitle": "Titolo",
     "artist": "Artista",
     "album": "Album",

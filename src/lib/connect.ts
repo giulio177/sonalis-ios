@@ -1,3 +1,4 @@
+import { ShortcutsNative } from '../../modules/system-audio';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { useAuth } from './auth';
@@ -223,6 +224,7 @@ function updateTicker() {
 
 function runCommand(action: RemoteAction, args: Record<string, any>) {
   const player = usePlayer.getState();
+  ShortcutsNative?.trace?.(`remote command ${action}`);
   switch (action) {
     case 'play':
       if (!player.playing) player.toggle();

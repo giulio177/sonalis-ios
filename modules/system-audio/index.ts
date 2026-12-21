@@ -45,6 +45,9 @@ export type ShortcutRequest = { id: string; action: string; args: Record<string,
 
 type ShortcutsNative = {
   addListener: (event: 'onRequest', listener: (request: ShortcutRequest) => void) => { remove: () => void };
+  trace?: (event: string) => void;
+  readLog?: () => Promise<string>;
+  clearLog?: () => Promise<void>;
   ready: () => void;
   respond: (id: string, json: string | null, error: string | null) => void;
   catalogChanged: () => void;

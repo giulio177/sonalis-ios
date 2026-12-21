@@ -1,4 +1,33 @@
 {
+  "diagnostics": {
+    "section": "Developer",
+    "title": "Audio log",
+    "hint": "Newest first, UTC. Technical events stay on this iPhone until shared. Older entries rotate automatically.",
+    "refresh": "Refresh",
+    "share": "Share",
+    "clear": "Clear",
+    "confirm": "Clear the audio log?",
+    "empty": "No events yet."
+  },
+  "audioEdit": {
+    "position": "Playback position",
+    "title": "Edit audio",
+    "selection": "Keep selection",
+    "trim": "Save trim",
+    "replace": "Replace from YouTube",
+    "hint": "Paste a video link to replace the audio and keep the song’s tags and artwork.",
+    "warning": "This changes the library file for everyone. The server keeps a backup for 30 days. Download offline copies again after editing.",
+    "saved": "Trim saved",
+    "queued": "Replacement queued. Check progress in Search.",
+    "serverTooOld": "The server does not support replacing from YouTube yet. Update Sonalis on the server.",
+    "unavailable": "File unavailable. Check the library and server version.",
+    "short": "Keep at least 5 seconds.",
+    "catalog": "Catalog length · {{time}}",
+    "start": "Start",
+    "end": "End",
+    "preview": "Play selection",
+    "last": "Last 5 seconds"
+  },
   "common": {
     "retry": "Try again",
     "cancel": "Cancel",
@@ -446,7 +475,7 @@
     "serverTooOld": "The server does not support YouTube links yet. Update Sonalis on the server.",
     "failed": "Could not read the link.",
     "alreadyInLibrary": "Already in your library",
-    "checkFields": "Check the title and artist taken from the video: the file and its tags use them.",
+    "checkFields": "Check the suggested tags. Audio will come from the linked video.",
     "songTitle": "Title",
     "artist": "Artist",
     "album": "Album",

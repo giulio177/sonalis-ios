@@ -1,6 +1,6 @@
 import type { SFSymbol } from 'expo-symbols';
 import type { Ionicons } from '@expo/vector-icons';
-import { Fragment } from 'react';
+import { Fragment, memo } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { colors, useAccent } from '@/lib/theme';
 import { Cover } from './Cover';
@@ -35,7 +35,7 @@ export type TileItem = {
 };
 
 /** Artwork with a title and a subtitle under it. */
-export function Tile({ item, size = TILE }: { item: TileItem; size?: number }) {
+export const Tile = memo(function Tile({ item, size = TILE }: { item: TileItem; size?: number }) {
   return (
     <Pressable onPress={item.onPress} style={({ pressed }) => ({ width: size, opacity: pressed ? 0.75 : 1 })}>
       <View>
@@ -56,7 +56,7 @@ export function Tile({ item, size = TILE }: { item: TileItem; size?: number }) {
       ) : null}
     </Pressable>
   );
-}
+});
 
 /** Horizontal row of tiles. */
 export function TileRow({ items, size = TILE }: { items: TileItem[]; size?: number }) {

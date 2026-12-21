@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Cover } from '@/components/Cover';
@@ -157,11 +157,16 @@ export function CollectionScreen({ kind, id, downloaded, highlight }: { kind: Ki
   const allSaved = tracks.length > 0 && savedCount === tracks.length;
 
   const editablePlaylist = kind === 'playlist' && !local ? id : null;
-  const play = (index: number, shuffle = false) => {
-    // Downloaded-only pages pass no playlist ID to the queue, but still count as playing the playlist (Home order).
-    if (kind === 'playlist' && local) usePlaylists.getState().played(id);
-    usePlayer.getState().playTracks(tracks, index, { shuffle, playlistId: editablePlaylist });
-  };
+  const isLocal = !!local;
+  const play = useCallback(
+    (index: number, shuffle = false) => {
+      // Downloaded-only pages pass no playlist ID to the queue, but still count as playing the playlist (Home order).
+      if (kind === 'playlist' && isLocal) usePlaylists.getState().played(id);
+      usePlayer.getState().playTracks(tracks, index, { shuffle, playlistId: editablePlaylist });
+    },
+    [tracks, kind, isLocal, id, editablePlaylist],
+  );
+  const selectTrack = useCallback((index: number) => play(index), [play]);
 
   if (loading) {
     return (
@@ -280,6 +285,11 @@ export function CollectionScreen({ kind, id, downloaded, highlight }: { kind: Ki
       <FlatList
         ref={listRef}
         data={rows}
+        removeClippedSubviews
+        initialNumToRender={14}
+        maxToRenderPerBatch={12}
+        windowSize={9}
+        updateCellsBatchingPeriod={40}
         onScrollToIndexFailed={(info) => {
           listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
           setTimeout(() => listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.4, animated: true }), 80);
@@ -310,7 +320,8 @@ export function CollectionScreen({ kind, id, downloaded, highlight }: { kind: Ki
               showNumber={kind === 'album'}
               playlistId={editablePlaylist}
               highlighted={flash === row.track.id}
-              onPress={() => play(row.index)}
+              index={row.index}
+              onSelect={selectTrack}
             />
           )
         }

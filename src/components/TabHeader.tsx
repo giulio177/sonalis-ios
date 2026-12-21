@@ -1,10 +1,10 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/lib/auth';
 import { colors } from '@/lib/theme';
+import { useZoomSource } from './ZoomSurface';
 import { Cover } from './Cover';
 
 /** The account picture that opens Settings, like Apple Music; nothing without a signed-in account. */
@@ -12,14 +12,17 @@ export function AccountButton({ size = 36 }: { size?: number }) {
   const { t } = useTranslation();
   const user = useAuth((s) => s.user);
   const signedIn = useAuth((s) => s.status === 'signedIn');
+  const { ref, open } = useZoomSource('settings');
   if (!signedIn) return null;
   return (
     <Pressable
-      onPress={() => router.push('/settings')}
+      ref={ref}
+      onPress={open}
+      collapsable={false}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={t('tabs.settings')}
-      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+      style={{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden' }}
     >
       <Cover path={user?.id && !user.is_guest ? `/api/jellyfin/user-image/${user.id}` : null} size={size} round />
     </Pressable>

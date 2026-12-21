@@ -37,7 +37,7 @@ export default function YouTubeLink() {
   const load = async (link: string) => {
     try {
       // yt-dlp reads the video on the server, which can take a while.
-      setTrack(await api<CatalogTrack>('/api/youtube/resolve', { query: { url: link.trim() }, timeoutMs: 60000 }));
+      setTrack(await api<CatalogTrack>('/api/youtube/resolve', { query: { url: link.trim() }, timeoutMs: 75000 }));
     } catch (e) {
       const detail = e instanceof ApiError ? e.detail : '';
       setError(
@@ -86,7 +86,7 @@ export default function YouTubeLink() {
       toast(target ? t('search.requestedTo', { name: target.name }) : t('search.requested'));
       router.back();
     } catch (e) {
-      toast(e instanceof ApiError && e.detail ? e.detail : t('search.requestFailed'));
+      setError(e instanceof ApiError && e.detail ? e.detail : t('search.requestFailed'));
     } finally {
       setSending(false);
     }
@@ -109,7 +109,12 @@ export default function YouTubeLink() {
             <View style={styles.linkRow}>
               <TextInput
                 value={url}
-                onChangeText={setUrl}
+                editable={!finding && !sending}
+                onChangeText={(text) => {
+                  setUrl(text);
+                  setTrack(null);
+                  setError(null);
+                }}
                 onSubmitEditing={find}
                 placeholder="https://youtu.be/..."
                 placeholderTextColor={colors.textTertiary}

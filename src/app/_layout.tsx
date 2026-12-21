@@ -104,10 +104,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen
               name="player"
-              options={{
-                presentation: 'modal',
-                contentStyle: { backgroundColor: colors.bg },
-              }}
+              options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
             />
             <Stack.Screen
               name="add-to-playlist"
@@ -120,20 +117,22 @@ export default function RootLayout() {
               options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.bg } }}
             />
             <Stack.Screen
+              name="audio-editor"
+              options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.bg } }}
+            />
+            <Stack.Screen
               name="lyrics-editor"
               options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.bg } }}
             />
             <Stack.Screen
               name="settings"
-              options={{
-                presentation: 'modal',
-                contentStyle: { backgroundColor: colors.bg },
-              }}
+              options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
             />
             <Stack.Screen
               name="wrapped"
               options={{
                 presentation: 'fullScreenModal',
+                gestureEnabled: true,
                 contentStyle: { backgroundColor: colors.bg },
               }}
             />

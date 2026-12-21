@@ -1,5 +1,6 @@
+import { ReplayLink } from '@/components/ReplayLink';
 import { LinearGradient } from 'expo-linear-gradient';
-import { router, Stack } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -59,14 +60,6 @@ export default function StatsScreen() {
   const prevMin = data?.summary.previous_minutes;
   const curMin = data?.summary.total_minutes ?? 0;
   const deltaPct = prevMin !== null && prevMin !== undefined && prevMin > 0 ? Math.round(((curMin - prevMin) / prevMin) * 100) : null;
-
-  const openWrapped = () => {
-    tap();
-    router.push({
-      pathname: '/wrapped',
-      params: period === 'year' ? { period, year: String(year) } : { period },
-    });
-  };
 
   return (
     <View style={{ flex: 1 }}>
@@ -129,25 +122,27 @@ export default function StatsScreen() {
         ) : (
           <>
             {/* Replay / Wrapped presentation banner */}
-            <Pressable onPress={openWrapped} style={({ pressed }) => [styles.wrappedBanner, pressed && { opacity: 0.85 }]}>
-              <LinearGradient
-                colors={[withAlpha(accent, 0.45), withAlpha(accent, 0.16)]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.wrappedGradient}
-              >
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.wrappedKicker}>{t('stats.replayKicker')}</Text>
-                  <Text style={styles.wrappedTitle}>
-                    {period === 'year' ? t('stats.replayYearTitle', { year }) : t('stats.replayPeriodTitle', { period: t(`stats.period.${period}`) })}
-                  </Text>
-                  <Text style={styles.wrappedSub}>{t('stats.replaySubtitle')}</Text>
-                </View>
-                <View style={[styles.wrappedPlay, { backgroundColor: accent }]}>
-                  <Symbol name="play.fill" fallback="play" size={18} color="#fff" />
-                </View>
-              </LinearGradient>
-            </Pressable>
+            <ReplayLink period={period} year={year}>
+              <Pressable collapsable={false} style={styles.wrappedBanner}>
+                <LinearGradient
+                  colors={[withAlpha(accent, 0.45), withAlpha(accent, 0.16)]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.wrappedGradient}
+                >
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.wrappedKicker}>{t('stats.replayKicker')}</Text>
+                    <Text style={styles.wrappedTitle}>
+                      {period === 'year' ? t('stats.replayYearTitle', { year }) : t('stats.replayPeriodTitle', { period: t(`stats.period.${period}`) })}
+                    </Text>
+                    <Text style={styles.wrappedSub}>{t('stats.replaySubtitle')}</Text>
+                  </View>
+                  <View style={[styles.wrappedPlay, { backgroundColor: accent }]}>
+                    <Symbol name="play.fill" fallback="play" size={18} color="#fff" />
+                  </View>
+                </LinearGradient>
+              </Pressable>
+            </ReplayLink>
 
             {/* Hero KPI 2x2 Grid */}
             <View style={styles.kpiGrid}>
@@ -387,12 +382,14 @@ export default function StatsScreen() {
               </Glass>
             </Section>
 
-            <AccentButton
-              label={period === 'year' ? t('stats.openWrappedYear', { year }) : t('stats.openWrapped')}
-              icon="sparkles-outline"
-              onPress={openWrapped}
-              style={{ marginTop: 22 }}
-            />
+            <ReplayLink period={period} year={year}>
+              <AccentButton
+                label={period === 'year' ? t('stats.openWrappedYear', { year }) : t('stats.openWrapped')}
+                icon="sparkles-outline"
+                onPress={() => {}}
+                style={{ marginTop: 22 }}
+              />
+            </ReplayLink>
           </>
         )}
       </ScrollView>

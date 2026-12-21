@@ -23,9 +23,11 @@ enum Bridge {
   /// declares `supportedModes = .background` so Shortcuts never shows or enables "Open When Run".
   static func call(_ action: String, _ args: [String: Any] = [:], from intent: some AppIntent, foreground: Bool = true) async throws -> [String: Any] {
 #if canImport(SystemAudio)
+    PlaybackLog.shared.write("intent \(action) ready=\(IntentBridge.shared.isReady)")
     if foreground && !IntentBridge.shared.isReady {
       let started = await MainActor.run { HeadlessReact.startIfNeeded() }
       let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+      PlaybackLog.shared.write("headless started=\(started) active=\(active)")
       if !started && !active {
         throw ShortcutError(message: String(localized: "Open Sonalis and try again."))
       }

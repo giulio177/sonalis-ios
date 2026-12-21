@@ -1,4 +1,5 @@
-import { Stack, useNavigation } from 'expo-router';
+import { Stack } from 'expo-router';
+import { ZoomSurface } from '@/components/ZoomSurface';
 import { useTranslation } from 'react-i18next';
 import { useBackdropStyle } from '@/components/ui';
 import { colors } from '@/lib/theme';
@@ -12,30 +13,33 @@ import { colors } from '@/lib/theme';
 export default function SettingsLayout() {
   const { t } = useTranslation();
   const backdrop = useBackdropStyle();
-  const navigation = useNavigation();
   return (
-    <Stack
-      screenOptions={{
-        headerTransparent: true,
-        headerShadowVisible: false,
-        headerLargeTitleShadowVisible: false,
-        headerTintColor: colors.text,
-        headerTitleStyle: { color: colors.text, fontWeight: '700' },
-        headerLargeTitleStyle: { color: colors.text },
-        headerBackButtonDisplayMode: 'minimal',
-        contentStyle: backdrop,
-        unstable_headerRightItems: () => [
-          {
-            type: 'button',
-            label: t('common.close'),
-            icon: { type: 'sfSymbol', name: 'xmark' },
-            accessibilityLabel: t('common.close'),
-            onPress: () => navigation.goBack(),
-          },
-        ],
-      }}
-    >
-      <Stack.Screen name="index" options={{ title: t('tabs.settings'), headerLargeTitle: true }} />
-    </Stack>
+    <ZoomSurface destination="settings">
+      {(close) => (
+        <Stack
+          screenOptions={{
+            headerTransparent: true,
+            headerShadowVisible: false,
+            headerLargeTitleShadowVisible: false,
+            headerTintColor: colors.text,
+            headerTitleStyle: { color: colors.text, fontWeight: '700' },
+            headerLargeTitleStyle: { color: colors.text },
+            headerBackButtonDisplayMode: 'minimal',
+            contentStyle: backdrop,
+            unstable_headerRightItems: () => [
+              {
+                type: 'button',
+                label: t('common.close'),
+                icon: { type: 'sfSymbol', name: 'xmark' },
+                accessibilityLabel: t('common.close'),
+                onPress: close,
+              },
+            ],
+          }}
+        >
+          <Stack.Screen name="index" options={{ title: t('tabs.settings'), headerLargeTitle: true }} />
+        </Stack>
+      )}
+    </ZoomSurface>
   );
 }

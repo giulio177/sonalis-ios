@@ -127,6 +127,9 @@ export function SettingsHome() {
         <Row label={t('settings.guide')} onPress={() => Linking.openURL(SETTINGS_GUIDE_URL).catch(() => undefined)} last />
       </Section>
 
+      <Section title={t('diagnostics.section')}>
+        <Row label={t('diagnostics.title')} onPress={() => router.push('/settings/diagnostics')} last />
+      </Section>
       <Section title={t('settings.support')}>
         <Pressable
           onPress={() => Linking.openURL(BUY_ME_A_COFFEE_URL).catch(() => undefined)}

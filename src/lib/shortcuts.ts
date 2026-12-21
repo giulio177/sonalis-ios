@@ -436,6 +436,7 @@ const ACTIONS: Record<string, (args: Args) => Promise<Answer>> = {
 async function handle(request: ShortcutRequest) {
   const native = ShortcutsNative!;
   try {
+    native.trace?.(`shortcut JS ${request.action} ${AppState.currentState}`);
     await sessionLoaded();
     requireAccount();
     const action = ACTIONS[request.action];
@@ -445,6 +446,7 @@ async function handle(request: ShortcutRequest) {
   } catch (error) {
     const message = error instanceof ShortcutFailure ? error.message : t('failed');
     if (!(error instanceof ShortcutFailure)) console.warn('[shortcuts]', request.action, error);
+    native.trace?.(`shortcut failed ${error instanceof ApiError ? error.status : error instanceof ShortcutFailure ? "action" : "unexpected"}`);
     native.respond(request.id, null, message);
   }
 }
@@ -530,34 +532,42 @@ function scheduleCatalog() {
   }, 1500);
 }
 
-/** Library albums and artists for the pickers (at most once an hour). */
+let libraryRefreshInFlight: Promise<void> | null = null;
+
+/** Library albums and artists for the pickers (at most once an hour, deduplicated in flight). */
 async function refreshLibrary(force = false) {
-  const { status, user } = useAuth.getState();
-  if (status !== 'signedIn' || !user || user.is_guest) return;
+  const { status, user, unreachable } = useAuth.getState();
+  if (status !== 'signedIn' || !user || user.is_guest || unreachable) return;
   if (!force && Date.now() - library.at < LIBRARY_REFRESH_MS) return;
-  try {
-    const page = 500;
-    const albums: Album[] = [];
-    const artists: Artist[] = [];
-    for (let offset = 0; offset < LIBRARY_MAX; offset += page) {
-      const res = await api<{ total: number; albums: Album[] }>('/api/jellyfin/albums', { query: { limit: page, offset } });
-      albums.push(...(res.albums ?? []));
-      if ((res.albums ?? []).length < page || albums.length >= (res.total ?? 0)) break;
+  if (libraryRefreshInFlight) return libraryRefreshInFlight;
+  libraryRefreshInFlight = (async () => {
+    try {
+      const page = 500;
+      const albums: Album[] = [];
+      const artists: Artist[] = [];
+      for (let offset = 0; offset < LIBRARY_MAX; offset += page) {
+        const res = await api<{ total: number; albums: Album[] }>('/api/jellyfin/albums', { query: { limit: page, offset } });
+        albums.push(...(res.albums ?? []));
+        if ((res.albums ?? []).length < page || albums.length >= (res.total ?? 0)) break;
+      }
+      for (let offset = 0; offset < LIBRARY_MAX; offset += page) {
+        const res = await api<{ total: number; artists: Artist[] }>('/api/jellyfin/artists', { query: { limit: page, offset } });
+        artists.push(...(res.artists ?? []));
+        if ((res.artists ?? []).length < page || artists.length >= (res.total ?? 0)) break;
+      }
+      library = {
+        albums: albums.map((a) => ({ id: a.id, name: a.name, artist: a.artist })),
+        artists: artists.map((a) => ({ id: a.id, name: a.name })),
+        at: Date.now(),
+      };
+      scheduleCatalog();
+    } catch {
+      // Offline: keep the saved catalog.
+    } finally {
+      libraryRefreshInFlight = null;
     }
-    for (let offset = 0; offset < LIBRARY_MAX; offset += page) {
-      const res = await api<{ total: number; artists: Artist[] }>('/api/jellyfin/artists', { query: { limit: page, offset } });
-      artists.push(...(res.artists ?? []));
-      if ((res.artists ?? []).length < page || artists.length >= (res.total ?? 0)) break;
-    }
-    library = {
-      albums: albums.map((a) => ({ id: a.id, name: a.name, artist: a.artist })),
-      artists: artists.map((a) => ({ id: a.id, name: a.name })),
-      at: Date.now(),
-    };
-    scheduleCatalog();
-  } catch {
-    // Offline: keep the saved catalog.
-  }
+  })();
+  return libraryRefreshInFlight;
 }
 
 let started = false;
@@ -581,16 +591,19 @@ export function startShortcuts() {
   });
   useAuth.subscribe((s, prev) => {
     if (s.status === prev.status && s.user === prev.user && s.unreachable === prev.unreachable) return;
-    if (s.status !== prev.status || s.user?.id !== prev.user?.id) library = { albums: [], artists: [], at: 0 };
+    if (prev.status !== 'loading' && (s.status !== prev.status || s.user?.id !== prev.user?.id)) {
+      library = { albums: [], artists: [], at: 0 };
+    }
     scheduleCatalog();
-    if (!s.unreachable) refreshLibrary();
+    if (!s.unreachable) void refreshLibrary();
   });
   i18n.on('languageChanged', () => scheduleCatalog());
   AppState.addEventListener('change', (state) => {
-    if (state === 'active') refreshLibrary();
+    if (state === 'active') void refreshLibrary();
   });
   sessionLoaded().then(() => {
     scheduleCatalog();
-    refreshLibrary(true);
+    // Respect the hourly TTL saved in shortcuts.json instead of hammering the server on every cold start.
+    setTimeout(() => void refreshLibrary(false), 3000);
   });
 }

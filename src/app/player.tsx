@@ -18,6 +18,7 @@ import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Cover, coverCandidateUrls } from '@/components/Cover';
 import { ContextMenu, Menu, showActionSheet, type MenuItem } from '@/components/Menu';
+import { ZoomSurface } from '@/components/ZoomSurface';
 import { SwipeArea } from '@/components/SwipeArea';
 import { trackMenuItems } from '@/components/TrackRow';
 import { useTrackSwipe } from '@/components/useTrackSwipe';
@@ -28,6 +29,7 @@ import { useArtworkColor } from '@/lib/artworkColor';
 import { useAuth } from '@/lib/auth';
 import { formatTime } from '@/lib/format';
 import { tap } from '@/lib/haptics';
+import { openTrackArtist } from '@/lib/locate';
 import { parseLrc, useLyrics, type LyricLine } from '@/lib/lyrics';
 import { localCoverUri, useOffline } from '@/lib/offline';
 import { playHere, useConnect } from '@/lib/connect';
@@ -42,6 +44,7 @@ type Panel = 'cover' | 'lyrics' | 'queue';
 
 /** Full screen player, laid out like Apple Music: artwork, title, thin scrubber, controls, volume, and three buttons. */
 export default function Player() {
+  const { t } = useTranslation();
   const item = useCurrentItem();
   const { accent } = useAccent();
   const [panel, setPanel] = useState<Panel>('cover');
@@ -55,30 +58,36 @@ export default function Player() {
   if (!item) return null;
 
   return (
-    <View style={{ flex: 1 }}>
-      <Backdrop />
-      <Reanimated.View key={tint} entering={FadeIn.duration(450)} exiting={FadeOut.duration(450)} style={StyleSheet.absoluteFill} pointerEvents="none">
-        <LinearGradient colors={[withAlpha(tint, 0.5), withAlpha(tint, 0.16), 'transparent']} locations={[0, 0.45, 0.85]} style={StyleSheet.absoluteFill} />
-      </Reanimated.View>
-      <SafeAreaView style={styles.safe} edges={['bottom']}>
-        <View style={styles.grabber} />
-        {panel === 'cover' ? (
-          <>
-            <CoverPanel item={item} />
-            <TitleRow item={item} />
-          </>
-        ) : (
-          <>
-            <CompactHeader item={item} />
-            {panel === 'queue' ? <QueuePanel /> : <LyricsPanel item={item} />}
-          </>
-        )}
-        <Scrubber />
-        <Controls />
-        <OutputRow />
-        <BottomBar panel={panel} onChange={setPanel} />
-      </SafeAreaView>
-    </View>
+    <ZoomSurface destination="player" dragAnywhere={panel === 'cover'}>
+      {(close) => (
+        <>
+          <Backdrop />
+          <Reanimated.View key={tint} entering={FadeIn.duration(450)} exiting={FadeOut.duration(450)} style={StyleSheet.absoluteFill} pointerEvents="none">
+            <LinearGradient colors={[withAlpha(tint, 0.5), withAlpha(tint, 0.16), 'transparent']} locations={[0, 0.45, 0.85]} style={StyleSheet.absoluteFill} />
+          </Reanimated.View>
+          <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+            <Pressable onPress={close} accessibilityRole="button" accessibilityLabel={t('common.close')} hitSlop={10}>
+              <View style={styles.grabber} />
+            </Pressable>
+            {panel === 'cover' ? (
+              <>
+                <CoverPanel item={item} />
+                <TitleRow item={item} />
+              </>
+            ) : (
+              <>
+                <CompactHeader item={item} />
+                {panel === 'queue' ? <QueuePanel /> : <LyricsPanel item={item} />}
+              </>
+            )}
+            <Scrubber />
+            <Controls />
+            <OutputRow />
+            <BottomBar panel={panel} onChange={setPanel} />
+          </SafeAreaView>
+        </>
+      )}
+    </ZoomSurface>
   );
 }
 
@@ -109,9 +118,20 @@ function CoverPanel({ item }: { item: QueueItem }) {
   );
 }
 
+function openArtistFromPlayer(item: QueueItem) {
+  if (item.kind !== 'library') return;
+  tap();
+  void openTrackArtist(
+    item.library ?? { id: item.id, title: item.title, artist: item.artist, album: item.album, album_id: item.albumId, artist_id: item.artistId },
+    goTo,
+  );
+}
+
 function TitleRow({ item }: { item: QueueItem }) {
   const { t } = useTranslation();
   const { accent } = useAccent();
+  const unreachable = useAuth((s) => s.unreachable);
+  const canOpenArtist = item.kind === 'library' && (!!item.artistId || (!!item.artist && !unreachable));
   return (
     <View style={styles.info}>
       <View style={{ flex: 1, minWidth: 0 }}>
@@ -121,7 +141,12 @@ function TitleRow({ item }: { item: QueueItem }) {
           </Text>
           <SleepBadge />
         </View>
-        <Pressable disabled={!item.artistId} onPress={() => item.artistId && goTo(`/artist/${item.artistId}`)}>
+        <Pressable
+          disabled={!canOpenArtist}
+          hitSlop={{ top: 4, bottom: 8, left: 0, right: 8 }}
+          style={({ pressed }) => pressed && canOpenArtist && { opacity: 0.6 }}
+          onPress={() => openArtistFromPlayer(item)}
+        >
           <Text numberOfLines={1} style={styles.artist}>
             {item.artist}
           </Text>
@@ -183,7 +208,7 @@ function MoreButton({ item }: { item: QueueItem }) {
     });
   }
   return (
-    <Menu key={`${saved}-${sleepEnds === null ? 'off' : sleepEnds === 'track' ? 'track' : sleepMinutes}`} items={items} cancelLabel={t('common.cancel')} title={item.title} accessibilityLabel={t('common.more')} style={styles.more}>
+    <Menu key={`${item.id}-${saved}-${sleepEnds === null ? 'off' : sleepEnds === 'track' ? 'track' : sleepMinutes}`} items={items} cancelLabel={t('common.cancel')} title={item.title} accessibilityLabel={t('common.more')} style={styles.more}>
       <Symbol name="ellipsis" fallback="ellipsis-horizontal" size={18} color={colors.text} />
     </Menu>
   );
@@ -191,6 +216,8 @@ function MoreButton({ item }: { item: QueueItem }) {
 
 /** Small artwork and title above the lyrics and the queue (the big artwork makes room for them). */
 function CompactHeader({ item }: { item: QueueItem }) {
+  const unreachable = useAuth((s) => s.unreachable);
+  const canOpenArtist = item.kind === 'library' && (!!item.artistId || (!!item.artist && !unreachable));
   return (
     <View style={styles.compact}>
       <Cover path={item.cover} local={item.coverLocal} fallback={item.coverFallback} size={64} />
@@ -198,25 +225,37 @@ function CompactHeader({ item }: { item: QueueItem }) {
         <Text numberOfLines={1} style={styles.compactTitle}>
           {item.title}
         </Text>
-        <Text numberOfLines={1} style={styles.compactArtist}>
-          {item.artist}
-        </Text>
+        <Pressable
+          disabled={!canOpenArtist}
+          hitSlop={{ top: 4, bottom: 8, left: 0, right: 8 }}
+          style={({ pressed }) => pressed && canOpenArtist && { opacity: 0.6 }}
+          onPress={() => openArtistFromPlayer(item)}
+        >
+          <Text numberOfLines={1} style={styles.compactArtist}>
+            {item.artist}
+          </Text>
+        </Pressable>
       </View>
       <MoreButton item={item} />
     </View>
   );
 }
 
+function findCurrentLine(lines: LyricLine[], position: number) {
+  let current = -1;
+  for (let i = 0; i < lines.length && lines[i].time <= position + 0.3; i++) current = i;
+  return current;
+}
+
 function LyricsPanel({ item }: { item: QueueItem }) {
   const { t } = useTranslation();
   const { accent } = useAccent();
   const { lyrics, loading } = useLyrics(item);
-  const position = usePlayer((s) => s.position);
   const synced = lyrics?.synced;
   const lines = useMemo(() => (synced ? parseLrc(synced) : []), [synced]);
+  // Select only the active line index so 500 ms position ticks do not re-render the whole lyrics list.
+  const current = usePlayer((s) => findCurrentLine(lines, s.position));
   const listRef = useRef<FlatList>(null);
-  let current = -1;
-  for (let i = 0; i < lines.length && lines[i].time <= position + 0.3; i++) current = i;
   const currentRef = useRef(current);
   /** The user is scrolling the lyrics (or let go less than half a second ago): the list does not follow the song. */
   const browsing = useRef(false);
@@ -323,7 +362,7 @@ function LyricsPanel({ item }: { item: QueueItem }) {
             {line.text}
             </Text>
           ) : (
-            <LyricDots line={line} active={index === current} position={position} />
+            <LyricDots line={line} active={index === current} />
           )}
         </Pressable>
       )}
@@ -335,7 +374,8 @@ function LyricsPanel({ item }: { item: QueueItem }) {
  * Instrumental part: three dots that fill one after another over the part's duration (like the web app).
  * Position updates arrive every half second, so each dot eases to its next value over that time.
  */
-function LyricDots({ line, active, position }: { line: LyricLine; active: boolean; position: number }) {
+function LyricDots({ line, active }: { line: LyricLine; active: boolean }) {
+  const position = usePlayer((s) => (active ? s.position : 0));
   const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0)));
   const step = line.duration / 3;
   const elapsed = active ? position - line.time : 0;
@@ -453,12 +493,15 @@ function QueuePanel() {
     }
     for (const play of serverPlays.data ?? []) {
       if (play.source === 'preview' || !HISTORY_JELLYFIN_ID.test(play.track_id)) continue;
+      const saved = offlineTracks[play.track_id];
       addOlder(
         {
           id: play.track_id,
           title: play.title,
           artist: play.artist,
+          artist_id: saved?.artist_id ?? null,
           album: play.album,
+          album_id: saved?.album_id ?? null,
           duration_sec: play.duration,
           stream_url: `/api/jellyfin/stream/${play.track_id}`,
           cover_url: play.cover_url || `/api/jellyfin/image/${play.track_id}`,

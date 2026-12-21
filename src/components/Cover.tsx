@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { absoluteUrl, authHeaders, serverPath } from '@/lib/api';
 import { radius } from '@/lib/theme';
@@ -38,7 +38,7 @@ export function coverCandidateUrls(path?: string | null, local?: string | null, 
  * the session token. `local` is a downloaded file and wins when present; `fallback` (usually the album
  * artwork) is tried when the others fail.
  */
-export function Cover({
+export const Cover = memo(function Cover({
   path,
   local,
   fallback,
@@ -69,30 +69,32 @@ export function Cover({
     .find((candidate) => !failed.includes(candidate.uri) && !recentlyFailed(candidate.uri));
   const box = { width: size, height: size, borderRadius };
   const art = (
-    <View style={[box, { overflow: 'hidden' }, shadow ? null : style]}>
-      <LinearGradient colors={['#2b2036', '#1b1c27', '#161720']} style={[StyleSheet.absoluteFill, styles.center]}>
-        <Ionicons name={round ? 'person' : 'musical-note'} size={size * 0.36} color="rgba(255,255,255,0.28)" />
-      </LinearGradient>
+    <View style={[box, styles.frame, shadow ? null : style]}>
       {source ? (
         <Image
           source={source}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
-          transition={150}
-          cachePolicy="disk"
+          transition={0}
+          cachePolicy="memory-disk"
           recyclingKey={source.uri}
           onError={() => {
             if (!source.uri.startsWith('file:')) failedAt.set(source.uri, Date.now());
             setFailed((prev) => [...prev, source.uri]);
           }}
         />
-      ) : null}
+      ) : (
+        <LinearGradient colors={['#2b2036', '#1b1c27', '#161720']} style={[StyleSheet.absoluteFill, styles.center]}>
+          <Ionicons name={round ? 'person' : 'musical-note'} size={size * 0.36} color="rgba(255,255,255,0.28)" />
+        </LinearGradient>
+      )}
     </View>
   );
   return shadow ? <View style={[box, styles.shadow, style]}>{art}</View> : art;
-}
+});
 
 const styles = StyleSheet.create({
+  frame: { overflow: 'hidden', backgroundColor: '#1b1c27' },
   center: { alignItems: 'center', justifyContent: 'center' },
   shadow: {
     backgroundColor: '#161720',

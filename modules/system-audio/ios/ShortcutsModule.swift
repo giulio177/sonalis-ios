@@ -1,3 +1,5 @@
+import AVFoundation
+import UIKit
 import ExpoModulesCore
 import Foundation
 
@@ -82,6 +84,12 @@ public final class IntentBridge: @unchecked Sendable {
     let continuation = waiting.removeValue(forKey: id)
     if continuation != nil { queued.removeAll { ($0["id"] as? String) == id } }
     lock.unlock()
+    if continuation != nil {
+      switch result {
+      case .success: PlaybackLog.shared.write("intent answered")
+      case .failure(let error): PlaybackLog.shared.write(error is IntentBridgeError ? "intent failed or timed out" : "intent error")
+      }
+    }
     continuation?.resume(with: result)
   }
 }
@@ -92,6 +100,9 @@ public class ShortcutsModule: Module {
     Name("Shortcuts")
 
     Events("onRequest")
+    Function("trace") { (event: String) in PlaybackLog.shared.write(event) }
+    AsyncFunction("readLog") { () -> String in PlaybackLog.shared.read() }
+    AsyncFunction("clearLog") { PlaybackLog.shared.clear() }
 
     OnCreate {
       IntentBridge.shared.attach { [weak self] request in
@@ -105,6 +116,7 @@ public class ShortcutsModule: Module {
 
     /// The listener is set: queued requests go out now.
     Function("ready") {
+      PlaybackLog.shared.write("JS ready")
       IntentBridge.shared.markReady()
     }
 
@@ -119,6 +131,84 @@ public class ShortcutsModule: Module {
       if let host = NSClassFromString("SonalisIntentsHost") as? NSObject.Type, host.responds(to: selector) {
         _ = host.perform(selector)
       }
+    }
+  }
+}
+
+/// Only technical events. Never persist URLs, titles, user input, or tokens.
+public final class PlaybackLog: @unchecked Sendable {
+  public static let shared = PlaybackLog()
+  private let queue = DispatchQueue(label: "sonalis.diagnostics", qos: .utility)
+  private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("playback.log")
+  private var previous: URL { file.appendingPathExtension("previous") }
+  private let format = ISO8601DateFormatter()
+  private var observers: [NSObjectProtocol] = []
+
+  private init() {
+    format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let events: [(Notification.Name, String)] = [
+      (UIApplication.didEnterBackgroundNotification, "background"),
+      (UIApplication.didBecomeActiveNotification, "active"),
+      (UIApplication.willResignActiveNotification, "inactive"),
+      (UIApplication.protectedDataWillBecomeUnavailableNotification, "locked"),
+      (UIApplication.protectedDataDidBecomeAvailableNotification, "unlocked"),
+      (AVAudioSession.mediaServicesWereResetNotification, "media reset"),
+      (AVPlayerItem.playbackStalledNotification, "playback stalled"),
+      (AVAudioSession.interruptionNotification, "interruption"),
+      (AVAudioSession.routeChangeNotification, "route"),
+      (Notification.Name("SonalisPlaybackEvent"), "deck")
+    ]
+    for (name, label) in events {
+      observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
+        var event = label
+        if label == "deck" { event = note.object as? String ?? label }
+        if label == "interruption" {
+          event += " type=\(note.userInfo?[AVAudioSessionInterruptionTypeKey] ?? "-") reason=\(note.userInfo?[AVAudioSessionInterruptionReasonKey] ?? "-") options=\(note.userInfo?[AVAudioSessionInterruptionOptionKey] ?? "-")"
+        }
+        if label == "route" {
+          event += " reason=\(note.userInfo?[AVAudioSessionRouteChangeReasonKey] ?? "-") output=\(AVAudioSession.sharedInstance().currentRoute.outputs.map { $0.portType.rawValue })"
+        }
+        self?.write(event)
+      })
+    }
+    write("process start build=\(Bundle.main.infoDictionary?["CFBundleVersion"] ?? "-")")
+  }
+
+  public func write(_ message: String) {
+    let now = Date()
+    queue.async { [self] in
+      let fm = FileManager.default
+      let bytes = Data("\(format.string(from: now)) \(message.prefix(300))\n".utf8)
+      do {
+        try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 262144 {
+          try? fm.removeItem(at: previous)
+          try fm.moveItem(at: file, to: previous)
+        }
+        if !fm.fileExists(atPath: file.path) {
+          try bytes.write(to: file, options: .completeFileProtectionUntilFirstUserAuthentication)
+          var url = file
+          var flags = URLResourceValues()
+          flags.isExcludedFromBackup = true
+          try url.setResourceValues(flags)
+        } else {
+          let handle = try FileHandle(forWritingTo: file)
+          defer { try? handle.close() }
+          try handle.seekToEnd()
+          try handle.write(contentsOf: bytes)
+        }
+      } catch { NSLog("Sonalis diagnostics write failed: %ld", (error as NSError).code) }
+    }
+  }
+
+  func read() -> String {
+    queue.sync { [previous, file].compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined() }
+  }
+
+  func clear() {
+    queue.sync {
+      for url in [previous, file] { try? FileManager.default.removeItem(at: url) }
     }
   }
 }

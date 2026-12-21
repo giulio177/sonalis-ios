@@ -1,10 +1,34 @@
 import { create } from 'zustand';
 import { api } from './api';
+import { useAuth } from './auth';
+import { invalidateStream } from './streamCache';
 import type { DownloadJob } from './types';
 
 /** Statuses still in progress (the server keeps them, with failed and interrupted ones, in the live queue). */
 const RUNNING = new Set(['pending', 'downloading', 'tagging', 'moving', 'jellyfin_sync']);
 const MAX_FINISHED = 8;
+
+function replacedItemId(job: DownloadJob): string | null {
+  if (job.track.source !== 'replace') return null;
+  return job.track.jellyfin_id || job.track.id.replace(/^jellyfin:/, '') || null;
+}
+
+/** Watches a replacement job (initial or retried) until completion and drops stale cached streams. */
+export async function followReplacement(id: string, jobId: string) {
+  invalidateStream(id);
+  const token = useAuth.getState().token;
+  for (let attempt = 0; attempt < 240; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    if (useAuth.getState().token !== token) return;
+    const job = await api<DownloadJob>(`/api/download/job/${jobId}`).catch(() => null);
+    if (!job) continue;
+    if (!isRunning(job)) {
+      if (job.status === 'completed') invalidateStream(id);
+      void useDownloadQueue.getState().refresh();
+      return;
+    }
+  }
+}
 
 type QueueState = {
   /** This account's live queue: running, failed, and interrupted downloads (`/api/download/jobs`). */
@@ -37,6 +61,12 @@ export const useDownloadQueue = create<QueueState>((set, get) => ({
         // A job that left the live queue finished: ask how (completed, cancelled) to show it as done.
         const gone = get().jobs.filter((job) => !ids.has(job.job_id) && isRunning(job));
         const done = await Promise.all(gone.map((job) => api<DownloadJob>(`/api/download/job/${job.job_id}`).catch(() => null)));
+        for (const job of done) {
+          if (job?.status === 'completed') {
+            const itemId = replacedItemId(job);
+            if (itemId) invalidateStream(itemId);
+          }
+        }
         const finished = [
           ...done.filter((job): job is DownloadJob => !!job && !isRunning(job)),
           ...get().finished.filter((job) => !ids.has(job.job_id)),
@@ -57,7 +87,9 @@ export const useDownloadQueue = create<QueueState>((set, get) => ({
   },
 
   retry: async (jobId) => {
-    await api(`/api/download/job/${jobId}/retry`, { method: 'POST' });
+    const retried = await api<DownloadJob>(`/api/download/job/${jobId}/retry`, { method: 'POST' });
+    const itemId = replacedItemId(retried);
+    if (itemId) void followReplacement(itemId, retried.job_id);
     await get().refresh();
   },
 

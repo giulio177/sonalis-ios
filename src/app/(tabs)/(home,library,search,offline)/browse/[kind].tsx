@@ -258,6 +258,7 @@ function EntryList({
   const tile = (width - 16 * 3) / 2;
   const grid = kind === 'albums';
   const tracks = useMemo(() => items.flatMap((item) => (item.track ? [item.track] : [])), [items]);
+  const selectTrack = useCallback((index: number) => usePlayer.getState().playTracks(tracks, index), [tracks]);
 
   return (
     <FlatList
@@ -265,6 +266,11 @@ function EntryList({
       data={items}
       numColumns={grid ? 2 : 1}
       keyExtractor={(item) => item.key}
+      removeClippedSubviews
+      initialNumToRender={grid ? 10 : 14}
+      maxToRenderPerBatch={12}
+      windowSize={9}
+      updateCellsBatchingPeriod={40}
       contentInsetAdjustmentBehavior="automatic"
       keyboardDismissMode="on-drag"
       columnWrapperStyle={grid ? { gap: 16, paddingHorizontal: 16 } : undefined}
@@ -294,7 +300,7 @@ function EntryList({
         ) : undefined
       }
       renderItem={({ item, index }) => {
-        if (item.track) return <TrackRow track={item.track} onPress={() => usePlayer.getState().playTracks(tracks, index)} />;
+        if (item.track) return <TrackRow track={item.track} index={index} onSelect={selectTrack} />;
         if (grid) return <Tile item={{ key: item.key, title: item.title, sub: item.sub, cover: item.cover, local: item.local, onPress: item.open! }} size={tile} />;
         return (
           <Pressable onPress={item.open} style={({ pressed }) => [styles.row, pressed && { backgroundColor: 'rgba(255,255,255,0.05)' }]}>

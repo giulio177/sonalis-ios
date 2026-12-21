@@ -16,6 +16,9 @@ const MAX_BYTES = 600 * 1024 * 1024;
 const ready = new Map<string, File>();
 const active = new Map<string, Promise<string | null>>();
 const listeners = new Set<(id: string) => void>();
+const invalidatedListeners = new Set<(id: string) => void>();
+const generations = new Map<string, number>();
+const revisions = new Map<string, number>();
 let scanned = false;
 /** Song IDs the player still needs (its queue): never pruned. */
 let inUse: () => Set<string> = () => new Set();
@@ -28,7 +31,11 @@ function scan() {
     for (const entry of dir.list()) {
       if (!(entry instanceof File) || entry.name.endsWith('.part')) continue;
       const id = /^\d+_([^.]+)\./.exec(entry.name)?.[1];
-      if (id) ready.set(id, entry);
+      if (id && new File(dir, entry.name + '.obsolete').exists) {
+        entry.delete();
+        new File(dir, entry.name + '.obsolete').delete();
+      } else if (entry.name.endsWith('.obsolete')) continue;
+      else if (id) ready.set(id, entry);
       else entry.delete();
     }
   } catch (error) {
@@ -45,9 +52,38 @@ export function cachedUri(id: string): string | null {
   return null;
 }
 
+/** Appends a cache-busting query parameter once a song has been edited or replaced in this session. */
+export function withStreamRevision(path: string, id: string): string {
+  const rev = revisions.get(id) ?? 0;
+  if (!rev) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}v=${rev}`;
+}
+
+// A copy already in flight also belongs to the previous version.
+export function invalidateStream(id: string) {
+  scan();
+  generations.set(id, (generations.get(id) ?? 0) + 1);
+  revisions.set(id, (revisions.get(id) ?? 0) + 1);
+  const file = ready.get(id);
+  ready.delete(id);
+  for (const listener of invalidatedListeners) listener(id);
+  try {
+    if (file?.exists) file.delete();
+  } catch {
+    try {
+      if (file?.exists) new File(dir, file.name + '.obsolete').create();
+    } catch { /* iOS may have evicted it. */ }
+  }
+}
+
 export function onCached(listener: (id: string) => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+export function onInvalidated(listener: (id: string) => void) {
+  invalidatedListeners.add(listener);
+  return () => invalidatedListeners.delete(listener);
 }
 
 export function setCacheInUse(get: () => Set<string>) {
@@ -60,12 +96,17 @@ export function cacheTrack(track: LibraryTrack): Promise<string | null> {
   if (existing) return Promise.resolve(existing);
   const running = active.get(track.id);
   if (running) return running;
+  const gen = generations.get(track.id) ?? 0;
   const task = (async () => {
     const partial = new File(dir, `${track.id}.part`);
     try {
       if (!dir.exists) dir.create({ intermediates: true });
       if (partial.exists) partial.delete();
-      await File.downloadFileAsync(absoluteUrl(streamPath(track)), partial, { headers: authHeaders() });
+      await File.downloadFileAsync(absoluteUrl(withStreamRevision(streamPath(track), track.id)), partial, { headers: authHeaders() });
+      if ((generations.get(track.id) ?? 0) !== gen) {
+        if (partial.exists) partial.delete();
+        return null;
+      }
       const file = new File(dir, `${Date.now()}_${track.id}.${audioExtension(track.path)}`);
       partial.moveSync(file);
       ready.set(track.id, file);

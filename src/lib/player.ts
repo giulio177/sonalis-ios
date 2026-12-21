@@ -1,3 +1,4 @@
+import { ShortcutsNative } from '../../modules/system-audio';
 import { createAudioPlaylist, setAudioModeAsync, setIsAudioActiveAsync, type AudioPlaylist, type AudioSource } from 'expo-audio';
 import { Directory, File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
@@ -10,7 +11,7 @@ import { localAudioUri, localCoverUri, saveArtwork, streamPath, supportDir, useO
 import i18n from './i18n';
 import { usePlaylists } from './playlists';
 import { usePreferences } from './preferences';
-import { cachedUri, cacheTrack, onCached, setCacheInUse } from './streamCache';
+import { cachedUri, cacheTrack, onCached, onInvalidated, setCacheInUse, withStreamRevision } from './streamCache';
 import type { CatalogTrack, LibraryTrack } from './types';
 
 export type QueueItem = {
@@ -123,8 +124,21 @@ export function isLocalPlaybackActive() {
 }
 
 /** Resolves once the latest local play/resume audio session activation and `pl.play()` call finish. */
-export function waitForAudioStart() {
-  return lastStartPromise;
+export async function waitForAudioStart() {
+  await lastStartPromise;
+  // Keep the App Intent alive until AVFoundation's clock actually advances.
+  const pl = playlist;
+  if (!pl || !nativeLoaded || remoteControlled()) return;
+  const seq = playSeq;
+  const start = pl.currentTime;
+  for (let i = 0; i < 40 && seq === playSeq && pl === playlist; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (pl.playing && pl.currentTime > start + 0.15) {
+      ShortcutsNative?.trace?.('intent audio advancing');
+      return;
+    }
+  }
+  ShortcutsNative?.trace?.('intent audio unconfirmed');
 }
 
 /** Epoch ms of when this iPhone's local session was last updated (0 when none or legacy). */
@@ -185,7 +199,7 @@ function sourceFor(item: QueueItem): AudioSource {
     return { uri: local, name: item.title };
   }
   onDisk.delete(item.key);
-  return { uri: absoluteUrl(streamPath(item.library!)), headers: authHeaders(), name: item.title };
+  return { uri: absoluteUrl(withStreamRevision(streamPath(item.library!), item.id)), headers: authHeaders(), name: item.title };
 }
 
 /** Swaps one native entry to its file on disk (`replace` from the expo-audio patch). */
@@ -240,6 +254,43 @@ onCached((id) => {
   const { queue, index } = usePlayer.getState();
   for (let i = index + 1; i < queue.length; i++) {
     if (queue[i].id === id && swapToDisk(i)) crossfade.reset();
+  }
+});
+
+// An edited or replaced library file was invalidated: reload every matching queue entry from the server.
+onInvalidated((id) => {
+  if (!playlist || !nativeLoaded || useOffline.getState().tracks[id]) return;
+  const { queue, index, playing } = usePlayer.getState();
+  const replacer = playlist as unknown as { replace: (source: AudioSource, index: number) => void };
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    if (item.kind !== 'library' || item.id !== id) continue;
+    if (caching.key === item.key) {
+      caching.key = null;
+      caching.heard = 0;
+      caching.started = false;
+    }
+    if (i === index) {
+      crossfade.dispose();
+      pendingSeek = null;
+      seekAfterSwap = null;
+      if (parked) {
+        parked = { index, position: 0 };
+        replacer.replace(sourceFor(item), i);
+        usePlayer.setState({ position: 0 });
+      } else if (playing) {
+        playlist.pause();
+        replacer.replace(sourceFor(item), i);
+        usePlayer.setState({ position: 0 });
+        playlist.play();
+      } else {
+        replacer.replace(sourceFor(item), i);
+        usePlayer.setState({ position: 0 });
+      }
+    } else {
+      replacer.replace(sourceFor(item), i);
+      crossfade.reset();
+    }
   }
 });
 
@@ -299,13 +350,21 @@ async function prepareAudio() {
   await ensureAudioMode();
   // Explicitly activate AVAudioSession before play() so background App Intents hold an active audio session
   // even when expo-audio's cached sessionIsActive flag is stale after app suspension.
-  await setIsAudioActiveAsync(true).catch(() => undefined);
+  await setIsAudioActiveAsync(true).catch(() => ShortcutsNative?.trace?.('audio activation failed'));
 }
 
 function getPlaylist() {
   if (!playlist) {
     playlist = createAudioPlaylist({ loop: 'none', updateInterval: 500 });
+    let lastState = '';
+    let lastLog = 0;
     playlist.addListener('playlistStatusUpdate', (status) => {
+      const state = `index=${status.currentIndex} playing=${status.playing} buffering=${status.isBuffering} loaded=${status.isLoaded}`;
+      if (state !== lastState || (status.playing && Date.now() - lastLog > 30000)) {
+        ShortcutsNative?.trace?.(`${AppState.currentState} ${state} t=${status.currentTime.toFixed(2)}`);
+        lastState = state;
+        lastLog = Date.now();
+      }
       // Parked: the native queue may have moved past the song, but the player keeps showing it.
       if (parked) {
         if (status.playing) playlist?.pause();
@@ -360,8 +419,28 @@ function getPlaylist() {
 
 type TrackFailedEvent = { index: number; error: string; code: number };
 type TrackFailedEmitter = { addListener: (event: 'trackFailed', listener: (event: TrackFailedEvent) => void) => void };
+const retriedPreviewKeys = new Set<string>();
+let previewReqSeq = 0;
+
+/** Deezer preview URLs carry a 15-minute `exp=` Unix timestamp (shorter than server recommendation caches). */
+function previewExpired(url: string): boolean {
+  const match = /\bexp=(\d+)\b/.exec(url);
+  if (!match) return false;
+  return Number(match[1]) * 1000 <= Date.now() + 30_000;
+}
+
+async function fetchFreshPreview(id: string): Promise<string | null> {
+  if (!/^(deezer|itunes):\d+$/.test(id)) return null;
+  try {
+    const res = await api<{ preview_url?: string }>(`/api/preview/${encodeURIComponent(id)}`, { timeoutMs: 10000 });
+    return res.preview_url || null;
+  } catch {
+    return null;
+  }
+}
 
 function onTrackFailed({ index, error, code }: TrackFailedEvent) {
+  ShortcutsNative?.trace?.(`track failed index=${index} code=${code}`);
   // Only the first failure counts: songs after it fail too while the connection is down.
   if (parked || !nativeLoaded) return;
   const item = usePlayer.getState().queue[index];
@@ -375,6 +454,30 @@ function onTrackFailed({ index, error, code }: TrackFailedEvent) {
   playlist?.pause();
   usePlayer.setState({ index, playing: false, buffering: false, position: 0, duration: item.duration });
   saveSession();
+  // An expired Deezer preview URL fails with -1102 (403); ask the server for a fresh link once.
+  if (item.kind === 'preview') {
+    if (!retriedPreviewKeys.has(item.key)) {
+      retriedPreviewKeys.add(item.key);
+      void fetchFreshPreview(item.id).then((fresh) => {
+        if (parked?.index !== index || usePlayer.getState().queue[index]?.key !== item.key) return;
+        if (fresh && item.library) {
+          item.library.stream_url = fresh;
+          const nextQueue = [...usePlayer.getState().queue];
+          nextQueue[index] = { ...item, library: { ...item.library, stream_url: fresh } };
+          usePlayer.setState({ queue: nextQueue });
+          const pl = getPlaylist();
+          (pl as unknown as { replace: (source: AudioSource, idx: number) => void }).replace(sourceFor(nextQueue[index]), index);
+          unpark();
+          playFrom(index, 0);
+        } else {
+          toast(i18n.t('player.playFailed', { title: item.title }));
+        }
+      });
+      return;
+    }
+    toast(i18n.t('player.playFailed', { title: item.title }));
+    return;
+  }
   // Another address of the server may answer (VPN stuck at home, Wi-Fi left): then play on at once.
   useAuth
     .getState()
@@ -808,6 +911,13 @@ export function setRemoteSender(sender: typeof sendRemote) {
 }
 
 /** True while another device plays the audio: the controls here steer it (a local preview stays local). */
+// A modal preview must never send a transport command to another device.
+export function pauseForPreview() {
+  if (!remoteControlled() && nativeLoaded && !parked && (playlist?.playing || starting)) {
+    usePlayer.getState().toggle();
+  }
+}
+
 function remoteControlled() {
   const { remote, queue, index } = usePlayer.getState();
   return !!sendRemote && remote !== null && queue[index]?.kind !== 'preview';
@@ -953,32 +1063,41 @@ export const usePlayer = create<PlayerState>((set, get) => ({
 
   playPreview: (track) => {
     if (!track.preview_url) return;
-    const item: QueueItem = {
-      key: nextKey(),
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      duration: 30,
-      cover: track.cover_url ?? null,
-      coverLocal: null,
-      kind: 'preview',
-      library: {
+    const reqSeq = ++previewReqSeq;
+    const startWith = (previewUrl: string) => {
+      if (reqSeq !== previewReqSeq) return;
+      const item: QueueItem = {
+        key: nextKey(),
         id: track.id,
         title: track.title,
         artist: track.artist,
         album: track.album,
-        duration_sec: 30,
-        stream_url: track.preview_url,
-        cover_url: track.cover_url ?? '',
-      },
-      order: 0,
+        duration: 30,
+        cover: track.cover_url ?? null,
+        coverLocal: null,
+        kind: 'preview',
+        library: {
+          id: track.id,
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          duration_sec: 30,
+          stream_url: previewUrl,
+          cover_url: track.cover_url ?? '',
+        },
+        order: 0,
+      };
+      // A preview always plays here, even while another device plays the queue (connect.ts mirrors it again after).
+      const remoteName = get().remote;
+      set({ shuffle: false });
+      load([item], 0);
+      set({ remote: remoteName });
     };
-    // A preview always plays here, even while another device plays the queue (connect.ts mirrors it again after).
-    const remoteName = get().remote;
-    set({ shuffle: false });
-    load([item], 0);
-    set({ remote: remoteName });
+    if (previewExpired(track.preview_url)) {
+      void fetchFreshPreview(track.id).then((fresh) => startWith(fresh ?? track.preview_url!));
+      return;
+    }
+    startWith(track.preview_url);
   },
 
   playNext: (track) => {
@@ -1033,6 +1152,7 @@ export const usePlayer = create<PlayerState>((set, get) => ({
   },
 
   toggle: () => {
+    ShortcutsNative?.trace?.(`toggle playing=${get().playing} starting=${starting}`);
     if (remoteControlled()) {
       set({ playing: !get().playing });
       return remote('toggle');

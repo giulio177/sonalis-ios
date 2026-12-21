@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +8,14 @@ import { colors, useAccent } from '@/lib/theme';
 import { Cover } from './Cover';
 import { SwipeArea } from './SwipeArea';
 import { useTrackSwipe } from './useTrackSwipe';
+import { useZoomSource } from './ZoomSurface';
 import { IconButton } from './ui';
+
+/** Isolated progress bar so 500 ms position ticks never re-render the rest of MiniPlayer. */
+function MiniProgress({ inline, accent }: { inline: boolean; accent: string }) {
+  const progress = usePlayer((s) => (s.duration > 0 ? Math.min(1, s.position / s.duration) : 0));
+  return <View style={[styles.progress, inline && styles.progressInline, { width: `${progress * 100}%`, backgroundColor: accent }]} />;
+}
 
 /**
  * Now playing strip, shown as the native tab bar's bottom accessory. Tap opens the full player.
@@ -18,11 +24,11 @@ import { IconButton } from './ui';
  */
 export function MiniPlayer() {
   const { t } = useTranslation();
+  const { ref, open } = useZoomSource('player');
   const inline = NativeTabs.BottomAccessory.usePlacement() === 'inline';
   const item = useCurrentItem();
   const playing = usePlayer((s) => s.playing);
   const buffering = usePlayer((s) => s.buffering);
-  const progress = usePlayer((s) => (s.duration > 0 ? Math.min(1, s.position / s.duration) : 0));
   const remote = usePlayer((s) => s.remote);
   const { accent } = useAccent();
   const [stripWidth, setStripWidth] = useState(360);
@@ -31,7 +37,7 @@ export function MiniPlayer() {
 
   return (
     <SwipeArea style={styles.wrap} onLayout={(e) => setStripWidth(Math.round(e.nativeEvent.layout.width))} {...handlers}>
-      <Pressable testID="mini-player" style={styles.wrap} onPress={() => item && router.push('/player')} accessibilityRole="button">
+      <Pressable testID="mini-player" style={styles.wrap} ref={ref} collapsable={false} onPress={item ? open : undefined} accessibilityRole="button">
         <Animated.View style={[styles.slide, { transform: [{ translateX: x }] }]}>
           <Cover path={item?.cover} local={item?.coverLocal} fallback={item?.coverFallback} size={inline ? 30 : 36} />
           <View style={styles.meta}>
@@ -68,7 +74,7 @@ export function MiniPlayer() {
             />
           )}
         </Animated.View>
-        <View style={[styles.progress, inline && styles.progressInline, { width: `${progress * 100}%`, backgroundColor: accent }]} />
+        <MiniProgress inline={inline} accent={accent} />
       </Pressable>
     </SwipeArea>
   );
