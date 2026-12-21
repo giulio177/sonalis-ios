@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a problem with Sonalis for iOS
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. For server or web app issues, please open an issue in [giulio177/sonalis](https://github.com/giulio177/sonalis/issues).
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can this be reproduced?
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See error
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Sonalis iOS version
+      description: Shown at the bottom of Settings (version, build number, and commit).
+      placeholder: "0.1.13"
+    validations:
+      required: true
+
+  - type: input
+    id: server_version
+    attributes:
+      label: Sonalis server version
+      description: Output of `GET /api/health` on your server.
+      placeholder: "0.5.4"
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device, iOS version, and installer
+      description: iPhone model, iOS version, and SideStore / AltStore.
+      placeholder: "iPhone 15 Pro, iOS 26.2, SideStore"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Online vs offline, VPN / LAN, or playback diagnostics (do not include tokens or personal URLs).

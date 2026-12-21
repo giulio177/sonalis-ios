@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Sonalis server & web app issues
+    url: https://github.com/giulio177/sonalis/issues
+    about: Report backend, Docker, Jellyfin sync, or web UI issues
+  - name: Settings guide
+    url: https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md
+    about: Documentation for every web and iOS setting

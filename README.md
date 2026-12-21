@@ -1,78 +1,88 @@
-# Sonalis for iOS
+<p align="center">
+  <img src="docs/screenshots/icon.png" alt="Sonalis icon" width="84" />
+</p>
 
-[![Release](https://img.shields.io/github/v/release/giulio177/sonalis-ios?sort=semver)](https://github.com/giulio177/sonalis-ios/releases)
-[![iOS build](https://github.com/giulio177/sonalis-ios/actions/workflows/ios.yml/badge.svg)](https://github.com/giulio177/sonalis-ios/actions/workflows/ios.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/giulio17)
+<h1 align="center">Sonalis for iOS</h1>
 
-iPhone client for [Sonalis](https://github.com/giulio177/sonalis), the self-hosted music request and playback server for Jellyfin.
+<p align="center">
+  Native iPhone client for <a href="https://github.com/giulio177/sonalis">Sonalis</a> — offline-first Jellyfin playback, single-track requests, and shared playback with the web app.
+</p>
 
-> Beta. iOS only (iPhone; no iPad or Android app). Not on the App Store: installed by sideloading with [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) using a free Apple ID.
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#siri-and-shortcuts">Siri &amp; Shortcuts</a> ·
+  <a href="https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md">Settings guide</a>
+</p>
 
-[Features](#features) · [Requirements](#requirements) · [Install](#install) · [Network](#network) · [Free Apple ID limits](#free-apple-id-limits) · [Siri and Shortcuts](#siri-and-shortcuts) · [Development](#development)
+<p align="center">
+  <a href="https://github.com/giulio177/sonalis-ios/releases"><img src="https://img.shields.io/github/v/release/giulio177/sonalis-ios?sort=semver" alt="Release" /></a>
+  <a href="https://github.com/giulio177/sonalis-ios/actions/workflows/ios.yml"><img src="https://img.shields.io/github/actions/workflows/ios.yml/badge.svg?branch=main" alt="iOS build" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="https://buymeacoffee.com/giulio17"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-support-ffdd00?logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+</p>
 
-| Home | Player and lyrics | Search and request | Offline downloads |
-| --- | --- | --- | --- |
-| ![Home screen](docs/screenshots/home.png) | ![Player with synced lyrics](docs/screenshots/player.png) | ![Search and request](docs/screenshots/search.png) | ![Offline downloads](docs/screenshots/downloads.png) |
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Sonalis for iOS — Home, Search, Player with lyrics, and Offline Downloads" width="100%" />
+</p>
+
+Built for iPhone and distributed via [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID (no Apple Developer account required; not on the App Store).
+
+## Overview
+
+| Area | How Sonalis for iOS handles it |
+| --- | --- |
+| Offline-first playback | Launches straight into your library, plays downloaded tracks from disk even when online, and caches streamed songs for exact seeks. |
+| Native iOS 26 experience | Liquid Glass tab bar with bottom-accessory mini player, Siri phrases, Shortcuts, Control Center controls, Action button, and Spotlight indexing. |
+| Single-track requests | Preview 30-second catalog clips, request songs/albums or YouTube links, and track the server download queue in real time. |
+| Cross-device sync | Shares live playback, queue, accent color, and crossfade settings with the [Sonalis web app](https://github.com/giulio177/sonalis) over WebSocket. |
+| Open-source builds | Unsigned `.ipa` builds are compiled transparently on GitHub Actions and signed locally on install with your own Apple ID. |
 
 ## Features
 
-### Browse and request
+### Playback and offline library
 
-- **Sign in** with your Jellyfin account (or as a guest) on your Sonalis server.
-- **Home feed** with recently played tracks, playlists, and Picked for you recommendations.
-- **Library browsing** for playlists, artists, albums, songs, and Recently Added albums.
-- **Search and request**: preview 30-second catalog clips, request missing songs or albums (optionally straight into one of your playlists), monitor the live server download queue (cancel, retry, dismiss, or add a request to a playlist), and browse your request history. Songs the catalog lacks can be requested from a YouTube or YouTube Music link (paste it into Search; needs Sonalis server 0.3.1 or later).
-- **Playlist editing**: create playlists, add songs from any song menu (playlists that already hold the song are marked), and remove songs from playlists you own.
+- **Offline downloads**: save songs, albums, and playlists with embedded lyrics to Documents (`<Artist>/<Album>/<NN> <Title>`), visible in the iOS Files app.
+- **Native dual-deck crossfade**: equal-power crossfade (1 to 12 seconds), plus volume stabilizer using Jellyfin loudness normalization (`v0.3.0+` server).
+- **Synced lyrics and editor**: live `.lrc` view with instrumental break indicators, plus an in-app lyrics editor (LRCLIB search, paste, live line timing) when enabled on the server.
+- **Apple Music-style player**: artwork swipe gestures, hybrid listening history above Up Next, AirPlay picker, sleep timer with fade-out, and lock screen sync.
+- **Listening stats and Replay**: weekly/monthly/yearly stats and a full-screen Replay story with one-tap Top 20 playlist creation.
 
-### Listen and offline
+### Browse, request, and manage
 
-- **Offline downloads**: save songs, albums, and playlists to your iPhone and play them without a connection; downloaded tracks always play from disk even when online.
-- **Download progress**: the Downloads tab lists songs still downloading to the iPhone, with retry for failed ones.
-- **Files app access**: downloads are stored as `<Artist>/<Album>/<NN> <Title>` in the app's Documents folder, visible in the iOS Files app.
-- **Offline-first launch**: opens directly into your library, falls back to downloaded songs when the server is unreachable, and supports a downloads-only mode without signing in.
-- **Full playback controls**: background audio, lock screen and Control Center controls, editable queue, shuffle, repeat (all or one), and crossfade (1 to 12 seconds).
-- **Volume stabilizer**: plays every song at a similar loudness using Jellyfin's audio normalization data (Settings > This iPhone > Playback). Needs Sonalis server 0.3.0 or later.
-- **Synced lyrics**: follow along with instrumental break indicators; lyrics are saved offline with every download.
-- **Lyrics editor**: from the player's menu, search LRCLIB for lyrics and pick one, paste your own, add or delete lines, time them with the big Timing button, or delete wrong lyrics (needs lyrics permission on the server).
-- **Sleep timer**: in the player's menu, pause after 15 to 60 minutes or at the end of the song, with a short fade out.
-- **Mini player gestures**: swipe left or right on the mini player to skip tracks.
+- **Library and recommendations**: Home feed with recently played, playlists, and Picked for you; full browsing for playlists, artists, albums, songs, and Recently Added.
+- **Catalog and YouTube requests**: search with previews, request missing album tracks or artist releases, send requests straight to a playlist, or paste a YouTube / YouTube Music link (`v0.3.1+` server).
+- **Playlist management**: create playlists, add tracks from any context menu, and remove entries from playlists you own.
+- **Administrator tools**: edit server settings, artist aliases, lossless waveform audio trim, and exact YouTube audio replacement directly from iPhone.
 
-### Synced with the web app
+### Multi-device and native integration
 
-- **Shared playback**: mirror what is playing on the web app, control its queue and playback from your iPhone, or tap **Play on this iPhone** to move audio here.
-- **Synced preferences**: accent color and crossfade stay in sync live between web and iOS; changes made offline are sent once the server is reachable again.
-- **Admin settings**: Jellyfin administrators can edit server connection settings and artist aliases from the app.
-
-### Native iOS integration
-
-- **Native tab bar** with the mini player as its bottom accessory (iOS 26 and later).
-- **System actions**: Siri phrases, Shortcuts actions, Control Center buttons, Action button support, and Spotlight results for playlists and albums (iOS 26 and later).
-- **Signature countdown**: **Settings > This iPhone > Signature** shows the days left before your 7-day sideloading signature expires.
-- **Languages**: English and Italian.
-
-Every setting of the app and the web app, with what it does and why it exists, is explained in the [settings guide](https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md).
+- **Shared playback**: mirror what is playing on the web app, control its queue remotely, or tap **Play on this iPhone** to hand off audio.
+- **Multi-address server failover**: store local LAN, VPN, and public URLs for the same server; the app prefers your home network automatically when reachable.
+- **System integration**: background Shortcuts execution (even on a locked iPhone), Control Center buttons, Action button, Spotlight indexing, and a 7-day sideloading signature countdown.
+- **Localization**: English and Italian. Every web and iOS setting is documented in the [settings guide](https://github.com/giulio177/sonalis/blob/main/docs/SETTINGS.md).
 
 ## Requirements
 
 | Requirement | Details |
 | --- | --- |
-| Device | iPhone only (no iPad or Android app) |
-| iOS | **iOS 26 or later** required for the full experience (tab bar mini player, Siri, Shortcuts, Control Center, Action button, and Spotlight). The IPA declares a minimum of iOS 16.4, so older versions install without those features. |
-| Sonalis server | `v0.1.0` or later |
-| Sideloading | [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID |
+| Device | iPhone only (no iPad or Android build). |
+| iOS | **iOS 26 or later** for the full experience (tab bar mini player, Siri, Shortcuts, Control Center, Action button, Spotlight). The IPA targets iOS 16.4 minimum, so older versions install without those features. |
+| Sonalis server | `v0.1.0` or later (`v0.5.x` recommended for all features). |
+| Sideloading | [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID. |
 
 ## Install
 
-1. Install [SideStore](https://sidestore.io) (recommended: refreshes on-device over Wi-Fi without keeping a computer running) or [AltStore](https://altstore.io) on your iPhone.
-2. Add this source in SideStore or AltStore:
+1. Install [SideStore](https://sidestore.io) (recommended: refreshes on-device over Wi-Fi) or [AltStore](https://altstore.io) on your iPhone.
+2. Add this source URL in SideStore or AltStore:
 
    ```
    https://github.com/giulio177/sonalis-ios/releases/latest/download/altstore-source.json
    ```
 
 3. Install **Sonalis** from the source.
-   - When prompted about app extensions, choose **Keep App Extensions** to enable the Control Center buttons (uses one extra App ID), or skip it to save an App ID.
+   - Choose **Keep App Extensions** when prompted to enable Control Center buttons (uses one extra App ID), or skip it to save an App ID.
    - Alternatively, download `Sonalis.ipa` from the [latest release](https://github.com/giulio177/sonalis-ios/releases/latest) and open it in SideStore or AltStore.
 4. Open Sonalis and enter your server address (for example `192.168.1.10:8000`; an `http://` address without a port tries `:8000` automatically).
 
@@ -80,20 +90,20 @@ With a free Apple ID, sideloaded apps expire after 7 days. SideStore and AltStor
 
 ## Network
 
-- The app connects over plain HTTP on your local network; iOS prompts for **Local Network** access on first use.
-- Outside the home network, use a VPN (Tailscale, WireGuard) or put the server behind HTTPS.
-- In **Settings > This iPhone > Server** you can add more addresses of the same server (home network, VPN, domain) without losing your session. Home network addresses are used when they answer, so a stuck VPN at home does not stop playback; the app checks again when the network changes.
-- Downloaded songs play without any network connection.
+- Connects over plain HTTP on your LAN; iOS prompts for **Local Network** access on first use.
+- For remote access, use a VPN (Tailscale, WireGuard) or put Sonalis behind HTTPS.
+- Add multiple addresses for the same server under **Settings > This iPhone > Server** (LAN, VPN, domain) without losing your session.
+- Downloaded songs play with no network connection.
 
 ## Free Apple ID limits
 
-| Works | Does not work |
+| Supported | Not supported |
 | --- | --- |
 | Background audio, lock screen controls, AirPlay, Bluetooth | CarPlay (requires an Apple entitlement) |
 | Offline downloads and Files app access | Push notifications |
 | Siri phrases naming the app ("Play my downloads in Sonalis"), Shortcuts, Control Center, Action button, Spotlight | Siri requests without the app name ("Play Road Trip") |
 
-A free Apple ID allows up to 3 active sideloaded apps and 10 App IDs per week. Keeping the Control Center extension uses one extra App ID; the main app works fine without it.
+A free Apple ID allows up to 3 active sideloaded apps and 10 App IDs per week. Keeping the Control Center extension uses one extra App ID; the main app works without it.
 
 ## Siri and Shortcuts
 
@@ -101,22 +111,21 @@ Requires iOS 26 or later.
 
 | Action | What it does |
 | --- | --- |
-| Play Playlist, Play Album, Play Artist | Asks whether to play all songs or only downloaded ones; optional shuffle |
-| Play Downloads, Play Recently Added, Shuffle Library, Play Song | Starts playback |
-| Resume Listening, Control Playback, Set Repeat, Set Shuffle | Controls the active device, including the web app |
-| Play on This iPhone | Moves playback from the web app to this iPhone |
-| Add Song to Queue, Add Album to Queue, Add Current Song to Playlist | Edits the queue or a playlist |
-| Request Song, Server Downloads | Requests a song from the catalog or reports active server downloads |
-| Download Current Song, Download Album, Download Playlist | Saves songs to the iPhone for offline listening |
-| What's Playing | Reports the current song, playback state, and active device |
+| Play Playlist, Play Album, Play Artist | Choose all songs or downloaded only; optional shuffle. |
+| Play Downloads, Play Recently Added, Shuffle Library, Play Song | Starts playback. |
+| Resume Listening, Control Playback, Set Repeat, Set Shuffle | Controls the active device, including the web app. |
+| Play on This iPhone | Moves playback from the web app to this iPhone. |
+| Add Song to Queue, Add Album to Queue, Add Current Song to Playlist | Updates the queue or a playlist. |
+| Request Song, Server Downloads | Requests a song from the catalog or checks active server downloads. |
+| Download Current Song, Download Album, Download Playlist | Saves songs to this iPhone for offline listening. |
+| What's Playing | Reports the current song, playback state, and active device. |
 
-- Actions run in the background, even when the app is closed or the iPhone is locked (for example from a Bluetooth or CarPlay automation); they never try to open the app in the foreground.
+- Actions run in the background, even when the app is closed or the iPhone is locked (for example from Bluetooth automations).
 - Playlists and albums are indexed in Spotlight; tapping a result opens the page and starts playback.
-- Any action can be assigned to the Action button or used inside Shortcuts automations.
 
 ## Development
 
-Built with Expo (React Native).
+Built with Expo (React Native) and local Swift native modules.
 
 ```bash
 npm install
@@ -125,38 +134,32 @@ npx tsc --noEmit        # type check
 npx expo lint           # lint
 ```
 
-Because the app includes native modules, Expo Go is not supported:
+Because the app includes native Swift modules, Expo Go is not supported:
 
-1. Grab `Sonalis-dev.ipa` from a `main` run of the **iOS build** workflow (or trigger the workflow manually with the `development` variant).
+1. Download `Sonalis-dev.ipa` from a `main` run of the **iOS build** workflow (or trigger the workflow manually with `development`).
 2. Install `Sonalis-dev.ipa` with SideStore or AltStore.
 3. Run `npx expo start` and connect from the app for live JavaScript reloads.
 
 ## Builds and releases
 
-`.github/workflows/ios.yml` builds unsigned `.ipa` archives on a macOS runner; SideStore and AltStore sign them on install.
+`.github/workflows/ios.yml` runs TypeScript and lint checks, then builds unsigned `.ipa` archives on a macOS runner; SideStore and AltStore sign them on install.
 
 | Trigger | Result |
 | --- | --- |
-| Push to `main` | Release (`Sonalis.ipa`) and development (`Sonalis-dev.ipa`) builds as workflow artifacts |
-| Pull request | Release build as a workflow artifact |
-| Tag `vX.Y.Z` | GitHub release with `Sonalis.ipa` and `altstore-source.json` |
-| Manual run | Release or development build as a workflow artifact |
+| Push to `main` | Release (`Sonalis.ipa`) and development (`Sonalis-dev.ipa`) artifacts. |
+| Pull request | Type check, lint, and release `.ipa` artifact. |
+| Tag `vX.Y.Z` | GitHub release with `Sonalis.ipa` and `altstore-source.json`. |
+| Manual run | Release or development `.ipa` artifact. |
 
 Versions follow Semantic Versioning; the git tag is the version source.
 
 ## Translations
 
-- Interface strings live in `src/locales/` (`en.json` is the source) and sync with Crowdin via `crowdin.yml`.
+- UI strings live in `src/locales/` (`en.json` is the source) and sync with Crowdin via `crowdin.yml`.
 - Siri, Shortcuts, and Control Center strings live in `modules/system-audio/ios/Localization/` and `targets/widget/` (`en.lproj` is the source).
 
-## Support
+## Support and license
 
-Sonalis for iOS is free and developed in spare time. If it is useful to you, you can [buy me a coffee](https://buymeacoffee.com/giulio17). Bug reports and feedback in [Issues](https://github.com/giulio177/sonalis-ios/issues) help just as much.
+Sonalis for iOS is free, open-source beta software under the [MIT License](LICENSE). Bug reports and feedback in [Issues](https://github.com/giulio177/sonalis-ios/issues) are welcome. If you find it useful, you can [buy me a coffee](https://buymeacoffee.com/giulio17).
 
-## Disclaimer
-
-Sonalis for iOS is beta software built with AI-assisted coding and has received limited validation. Sonalis is not affiliated with Jellyfin or Apple.
-
-## License
-
-[MIT](LICENSE)
+Sonalis is an independent project and is not affiliated with Jellyfin or Apple.
