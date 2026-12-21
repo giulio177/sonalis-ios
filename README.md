@@ -160,6 +160,8 @@ Versions follow Semantic Versioning; the git tag is the version source.
 
 ## Support and license
 
-Sonalis for iOS is free, open-source beta software under the [MIT License](LICENSE). Bug reports and feedback in [Issues](https://github.com/giulio177/sonalis-ios/issues) are welcome. If you find it useful, you can [buy me a coffee](https://buymeacoffee.com/giulio17).
+Sonalis for iOS is free, open-source beta software under the [MIT License](LICENSE). Bug reports and feedback in [Issues](https://github.com/giulio177/sonalis-ios/issues) are welcome.
+
+The app is distributed via sideloading because an Apple Developer Program membership costs $99/year and this is a spare-time project. If donations cover the yearly fee, TestFlight or App Store distribution may be explored (subject to Apple's review guidelines). If you find Sonalis useful, you can [buy me a coffee](https://buymeacoffee.com/giulio17).
 
 Sonalis is an independent project and is not affiliated with Jellyfin or Apple.
