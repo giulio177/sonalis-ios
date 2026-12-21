@@ -86,7 +86,7 @@ jobs:
             --predicate 'process == "Sonalis" OR subsystem == "com.facebook.react.log"' > screenshots/app.log || true
           tail -n 150 screenshots/app.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots
