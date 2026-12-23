@@ -2,12 +2,21 @@ import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Alert, FlatList, Pressable, Share, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useZoomScroll } from '@/components/ZoomSurface';
 import { ShortcutsNative } from '../../../modules/system-audio';
 import { colors, useAccent } from '@/lib/theme';
 
 export default function Diagnostics() {
   const { t } = useTranslation();
   const { accent } = useAccent();
+  const insets = useSafeAreaInsets();
+  const scrollProps = useZoomScroll({
+    headerZone: insets.top + 44,
+    insetTop: insets.top + 44,
+    insetBottom: insets.bottom,
+    alwaysBlock: true,
+  });
   const [lines, setLines] = useState<string[]>([]);
   const refresh = useCallback(async () => {
     const log = await ShortcutsNative?.readLog?.();
@@ -24,6 +33,7 @@ export default function Diagnostics() {
   return (
     <FlatList contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ padding: 18 }}
       data={lines} keyExtractor={(_, index) => String(index)} refreshing={false} onRefresh={refresh}
+      {...scrollProps}
       ListHeaderComponent={<>
         <Stack.Screen options={{ title: t('diagnostics.title') }} />
         <Text style={{ color: colors.textSecondary }}>{t('diagnostics.hint')}</Text>

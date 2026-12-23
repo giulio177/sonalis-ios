@@ -18,7 +18,7 @@ import Reanimated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Cover, coverCandidateUrls } from '@/components/Cover';
 import { ContextMenu, Menu, showActionSheet, type MenuItem } from '@/components/Menu';
-import { ZoomSurface } from '@/components/ZoomSurface';
+import { useZoomScroll, ZoomSurface } from '@/components/ZoomSurface';
 import { SwipeArea } from '@/components/SwipeArea';
 import { trackMenuItems } from '@/components/TrackRow';
 import { useTrackSwipe } from '@/components/useTrackSwipe';
@@ -58,7 +58,7 @@ export default function Player() {
   if (!item) return null;
 
   return (
-    <ZoomSurface destination="player" dragAnywhere={panel === 'cover'}>
+    <ZoomSurface destination="player">
       {(close) => (
         <>
           <Backdrop />
@@ -301,6 +301,17 @@ function LyricsPanel({ item }: { item: QueueItem }) {
     }, 500);
   };
 
+  const plainScroll = useZoomScroll();
+  const syncedScroll = useZoomScroll({
+    onContentSizeChange: () => {
+      if (placed.current || browsing.current) return;
+      placed.current = true;
+      scrollToCurrent(false);
+    },
+    onScrollBeginDrag: startBrowsing,
+    onScrollEndDrag: stopBrowsing,
+  });
+
   if (loading) {
     return (
       <View style={[styles.panel, { justifyContent: 'center' }]}>
@@ -322,6 +333,7 @@ function LyricsPanel({ item }: { item: QueueItem }) {
         data={[lyrics!.plain!]}
         keyExtractor={() => 'plain'}
         renderItem={({ item: text }) => <Text style={styles.plainLyrics}>{text}</Text>}
+        {...plainScroll}
       />
     );
   }
@@ -335,20 +347,14 @@ function LyricsPanel({ item }: { item: QueueItem }) {
       // Every line rendered at once, so the list can open on the current one instead of waiting for the next.
       initialNumToRender={lines.length}
       windowSize={41}
-      onContentSizeChange={() => {
-        if (placed.current || browsing.current) return;
-        placed.current = true;
-        scrollToCurrent(false);
-      }}
       onScrollToIndexFailed={(info) => {
         listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
         setTimeout(() => {
           if (!browsing.current) scrollToCurrent(false);
         }, 60);
       }}
-      onScrollBeginDrag={startBrowsing}
-      onScrollEndDrag={stopBrowsing}
       showsVerticalScrollIndicator={false}
+      {...syncedScroll}
       renderItem={({ item: line, index }) => (
         <Pressable onPress={() => usePlayer.getState().seek(line.time)}>
           {line.text ? (
@@ -446,6 +452,11 @@ function QueuePanel() {
   const serverPlays = useApi<HistoryPlay[]>(unreachable || isGuest ? null : '/api/history/plays', { limit: 40 });
   const listRef = useRef<FlatList<QueueListRow>>(null);
   const userScrolled = useRef(false);
+  const queueScroll = useZoomScroll({
+    onScrollBeginDrag: () => {
+      userScrolled.current = true;
+    },
+  });
 
   const upcoming = useMemo(() => queue.slice(index + 1), [queue, index]);
   const currentId = queue[index]?.id;
@@ -572,9 +583,7 @@ function QueuePanel() {
         data={rows}
         keyExtractor={(r) => r.key}
         showsVerticalScrollIndicator={false}
-        onScrollBeginDrag={() => {
-          userScrolled.current = true;
-        }}
+        {...queueScroll}
         getItemLayout={(_, i) => {
           let offset = 0;
           for (let j = 0; j < i; j++) offset += rowHeight(rows[j]);

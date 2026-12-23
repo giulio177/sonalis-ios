@@ -4,11 +4,13 @@ import type { TFunction } from 'i18next';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Cover } from '@/components/Cover';
 import { Menu, type MenuItem } from '@/components/Menu';
 import { Symbol } from '@/components/Symbol';
 import { toast } from '@/components/Toast';
 import { AccentButton, Glass } from '@/components/ui';
+import { useZoomScroll } from '@/components/ZoomSurface';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useLoudness } from '@/lib/loudness';
@@ -68,6 +70,12 @@ export const SETTINGS_PAGES: {
  */
 export function SettingsHome() {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const scrollProps = useZoomScroll({
+    headerZone: insets.top + 44,
+    insetTop: insets.top + 96,
+    insetBottom: insets.bottom,
+  });
   const user = useAuth((s) => s.user);
   const unreachable = useAuth((s) => s.unreachable);
   const signedIn = !!user && !user.is_guest;
@@ -79,6 +87,7 @@ export function SettingsHome() {
       style={{ flex: 1 }}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={styles.scroll}
+      {...scrollProps}
     >
       {unreachable ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
 
@@ -168,6 +177,12 @@ export function SettingsHome() {
 /** One settings page (pushed from the home, with the native back button). */
 export function SettingsPage({ page }: { page: SettingsPageId }) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const scrollProps = useZoomScroll({
+    headerZone: insets.top + 44,
+    insetTop: insets.top + 44,
+    insetBottom: insets.bottom,
+  });
   const isAdmin = useAuth((s) => !!s.user?.is_admin);
   const unreachable = useAuth((s) => s.unreachable);
   return (
@@ -177,6 +192,7 @@ export function SettingsPage({ page }: { page: SettingsPageId }) {
       contentContainerStyle={styles.pageScroll}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      {...scrollProps}
     >
         {unreachable && (page === 'server' || page === 'library') ? <Text style={styles.banner}>{t('settings.offlineBanner')}</Text> : null}
         {page === 'device' ? (
