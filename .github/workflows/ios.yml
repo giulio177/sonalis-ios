@@ -88,7 +88,7 @@ jobs:
           echo "IPA=$IPA" >> "$GITHUB_ENV"
           ls -lh "$IPA"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Sonalis-${{ env.VARIANT }}-${{ env.APP_VERSION }}-${{ github.run_number }}
           path: ${{ env.IPA }}
