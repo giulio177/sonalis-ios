@@ -21,7 +21,7 @@ import { usePlayer } from '@/lib/player';
 import { usePreferences, type PreferenceChange } from '@/lib/preferences';
 import { daysLeft, effectiveExpiry, useSigning } from '@/lib/signing';
 import { ACCENT_PRESETS, colors, resolveAccent, useAccent } from '@/lib/theme';
-import { availableUpdate, checkForUpdate, INSTALL_STORES, startUpdate, storeInfo, UPDATE_SHORTCUT, useUpdates, VPN_SHORTCUT } from '@/lib/updates';
+import { availableUpdate, checkForUpdate, INSTALL_STORES, startUpdate, storeInfo, UPDATE_SHORTCUT, updateLabel, useUpdates, VPN_SHORTCUT } from '@/lib/updates';
 import { useApi } from '@/lib/useApi';
 
 type ServerSettings = {
@@ -833,7 +833,7 @@ function SigningSection() {
 function UpdatesSection() {
   const { t } = useTranslation();
   const { accent: accentColor } = useAccent();
-  const { current, latest, checking, store, setStore, detectStore, useShortcuts, setUseShortcuts } = useUpdates();
+  const { current, latest, checking, nightly, setNightly, store, setStore, detectStore, useShortcuts, setUseShortcuts } = useUpdates();
   const [detecting, setDetecting] = useState(false);
   useEffect(() => {
     checkForUpdate().catch(() => undefined);
@@ -859,10 +859,13 @@ function UpdatesSection() {
     <Section title={t('updates.section')} footer={t('updates.footer', { store: currentStore.label, update: UPDATE_SHORTCUT, vpn: VPN_SHORTCUT })}>
       <Row label={t('updates.installed')} value={current} />
       {update ? (
-        <Row label={t('updates.updateTo', { version: update.version })} onPress={() => startUpdate(update)} />
+        <Row label={t('updates.updateTo', { version: updateLabel(update) })} onPress={() => startUpdate(update)} />
       ) : (
         <Row label={checking ? t('updates.checking') : t('updates.check')} value={latest ? t('updates.upToDate') : undefined} onPress={checking ? undefined : () => checkForUpdate(true)} />
       )}
+      <Row label={t('updates.nightly')}>
+        <Switch value={nightly} trackColor={{ true: accentColor }} onValueChange={setNightly} />
+      </Row>
       <Menu items={storeItems} cancelLabel={t('common.cancel')} title={t('updates.store')}>
         <View pointerEvents="none">
           <Row label={t('updates.store')} value={currentStore.label}>
@@ -874,9 +877,10 @@ function UpdatesSection() {
         <Text style={[styles.rowLabel, styles.rowLabelFill, { color: accentColor }]}>{t('updates.detectStore')}</Text>
         {detecting ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
       </Pressable>
-      <Row label={t('updates.useShortcuts')} last>
+      <Row label={t('updates.useShortcuts')}>
         <Switch value={useShortcuts} trackColor={{ true: accentColor }} onValueChange={setUseShortcuts} />
       </Row>
+      <Row label={t('setup.openFromSettings')} onPress={() => router.push('/setup')} last />
     </Section>
   );
 }

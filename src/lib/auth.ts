@@ -6,6 +6,7 @@ import { backfillCovers } from './offline';
 import { usePlaylists } from './playlists';
 import { usePreferences } from './preferences';
 import { looksLocal, preferredReachable, type ServerAddress } from './servers';
+import { useSetup } from './setup';
 import type { User } from './types';
 
 const KEYS = {
@@ -206,6 +207,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     await persistAddresses(addresses);
     set({ status: 'signedIn', serverUrl, addresses, token: res.session_token, user: res.user, unreachable: false });
     loadPreferences(res.user);
+    useSetup.getState().maybePromptAfterSignIn().catch(() => undefined);
   },
 
   continueAsGuest: async (server) => {
@@ -217,6 +219,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     await persist(serverUrl, res.session_token, res.user);
     await persistAddresses(addresses);
     set({ status: 'signedIn', serverUrl, addresses, token: res.session_token, user: res.user, unreachable: false });
+    useSetup.getState().maybePromptAfterSignIn().catch(() => undefined);
   },
 
   addAddress: async (server) => {

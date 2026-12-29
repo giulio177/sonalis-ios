@@ -147,7 +147,7 @@ Because the app includes native Swift modules, Expo Go is not supported:
 
 | Trigger | Result |
 | --- | --- |
-| Push to `main` | Release (`Sonalis.ipa`) and development (`Sonalis-dev.ipa`) artifacts. |
+| Push to `main` | Release (`Sonalis.ipa`), development (`Sonalis-dev.ipa`) artifacts, and the `nightly` pre-release (`altstore-source-nightly.json`). |
 | Pull request | Type check, lint, and release `.ipa` artifact. |
 | Tag `vX.Y.Z` | GitHub release with `Sonalis.ipa` and `altstore-source.json`. |
 | Manual run | Release or development `.ipa` artifact. |

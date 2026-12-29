@@ -377,6 +377,7 @@
     "check": "Cerca aggiornamenti",
     "checking": "Ricerca in corso...",
     "upToDate": "Aggiornata",
+    "nightly": "Aggiornamenti Nightly",
     "store": "Store",
     "detectStore": "Rileva automaticamente",
     "storeDetected": "Rilevato {{store}}",
@@ -387,6 +388,22 @@
     "openStore": "Apri {{store}}",
     "noStore": "{{store}} non è installato su questo iPhone.",
     "noShortcuts": "Non è stato possibile aprire l'app Comandi Rapidi."
+  },
+  "setup": {
+    "title": "Setup rapido",
+    "skip": "Salta",
+    "done": "Fine",
+    "subtitle": "Configura lo store per gli aggiornamenti e importa le shortcut pronte con un tap. Puoi riaprire questa schermata in qualsiasi momento da Impostazioni > Questo iPhone > Aggiornamenti.",
+    "storeSection": "Store per aggiornamenti",
+    "storeFooter": "Tocca Rileva automaticamente per scegliere lo store installato su questo iPhone.",
+    "shortcutsSection": "Comandi rapidi consigliati",
+    "shortcutsFooter": "Ogni pulsante apre un link iCloud per aggiungere la shortcut direttamente nell'app Comandi Rapidi.",
+    "getShortcut": "Scarica",
+    "shortcutUpdateSub": "Cambia VPN e apre l'aggiornamento nello store",
+    "shortcutVpnSub": "Torna alla VPN abituale dopo l'aggiornamento",
+    "shortcutRefreshSub": "Fa il refresh delle app e aggiorna il timer firma",
+    "optionsSection": "Automazioni e promemoria",
+    "openFromSettings": "Setup guidato e shortcut"
   },
   "playlistPicker": {
     "title": "Aggiungi a playlist",

@@ -8,19 +8,22 @@ import { supportDir } from './offline';
 
 /**
  * App updates through BariStore, SideStore, or AltStore. The app reads the AltStore source of the latest GitHub
- * release and, when it holds a newer version, offers it once a day. Updating opens the chosen store's install URL
- * so it installs over this app (same bundle ID), keeping the session and downloads.
+ * release (or the `nightly` pre-release when Nightly updates are enabled) and, when a newer build is available,
+ * offers it once a day. Updating opens the chosen store's install URL so it installs over this app (same bundle ID),
+ * keeping the session and downloads.
  *
  * BariStore and SideStore need a loopback VPN (such as Clash Mi or LocalDevVPN), and iOS runs one VPN at a time.
  * With "Use shortcuts" on, the app runs the user's shortcut `Sonalis Update` (input: the install link; it switches
  * VPN and opens the link), and when the app is opened again it runs `Sonalis VPN` (connects the usual VPN, such as
  * Tailscale) and comes back.
  */
-const SOURCE_URL = 'https://github.com/giulio177/sonalis-ios/releases/latest/download/altstore-source.json';
+const STABLE_SOURCE_URL = 'https://github.com/giulio177/sonalis-ios/releases/latest/download/altstore-source.json';
+const NIGHTLY_SOURCE_URL = 'https://github.com/giulio177/sonalis-ios/releases/download/nightly/altstore-source-nightly.json';
 export const UPDATE_SHORTCUT = 'Sonalis Update';
 export const VPN_SHORTCUT = 'Sonalis VPN';
 const SHORTCUTS_KEY = 'update_shortcuts';
 const STORE_KEY = 'update_store';
+const NIGHTLY_KEY = 'update_nightly';
 /** The update in progress, so the next launch or foreground restores the VPN. */
 const pendingFile = new File(supportDir, 'update.json');
 /** Time for the store to take over before a return to the app counts as "update done or abandoned". */
@@ -82,13 +85,22 @@ export async function detectInstalledStore(): Promise<InstallStore | null> {
   return null;
 }
 
-type Latest = { version: string; url: string };
+export type Latest = { version: string; build: number; url: string; nightly: boolean };
+
+/** Display label for an available update (`0.1.16` for stable, `nightly #84` for nightly). */
+export function updateLabel(update: Latest) {
+  return update.nightly ? `nightly #${update.build}` : update.version;
+}
 
 type UpdateState = {
   current: string;
+  currentBuild: number;
   latest: Latest | null;
   checking: boolean;
   checkedAt: number;
+  /** Follow `main` pre-release builds instead of stable tags only. */
+  nightly: boolean;
+  setNightly: (on: boolean) => void;
   /** Sideloading store opened when installing an update. */
   store: InstallStore;
   setStore: (store: InstallStore) => void;
@@ -101,9 +113,16 @@ type UpdateState = {
 
 export const useUpdates = create<UpdateState>((set) => ({
   current: Constants.expoConfig?.version ?? '0.0.0',
+  currentBuild: parseInt(Constants.expoConfig?.ios?.buildNumber ?? '0', 10) || 0,
   latest: null,
   checking: false,
   checkedAt: 0,
+  nightly: false,
+  setNightly: (on) => {
+    set({ nightly: on, latest: null, checkedAt: 0 });
+    writeKey(NIGHTLY_KEY, on ? '1' : '0').catch(() => undefined);
+    checkForUpdate(true).catch(() => undefined);
+  },
   store: 'baristore-mini',
   setStore: (store) => {
     set({ store });
@@ -135,28 +154,36 @@ export function compareVersions(a: string, b: string) {
   return 0;
 }
 
-/** The newer release, or null when this build is current. */
+/** The newer release (or nightly build when Nightly is on), or null when this build is current. */
 export function availableUpdate() {
-  const { latest, current } = useUpdates.getState();
-  return latest && compareVersions(latest.version, current) > 0 ? latest : null;
+  const { latest, current, currentBuild } = useUpdates.getState();
+  if (!latest) return null;
+  if (latest.nightly) return latest.build > currentBuild ? latest : null;
+  return compareVersions(latest.version, current) > 0 ? latest : null;
 }
 
-/** Reads the latest release from the AltStore source; `force` skips the 6 hour pause. */
+/** Reads the release or nightly AltStore source; `force` skips the 6 hour pause. */
 export async function checkForUpdate(force = false) {
   const state = useUpdates.getState();
   if (state.checking || (!force && Date.now() - state.checkedAt < CHECK_EVERY_MS)) return availableUpdate();
+  const nightly = state.nightly;
+  const sourceUrl = nightly ? NIGHTLY_SOURCE_URL : STABLE_SOURCE_URL;
   useUpdates.setState({ checking: true });
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
-    const response = await fetch(SOURCE_URL, { signal: controller.signal, headers: { Accept: 'application/json' } }).finally(() =>
+    const response = await fetch(sourceUrl, { signal: controller.signal, headers: { Accept: 'application/json' } }).finally(() =>
       clearTimeout(timer),
     );
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const source = await response.json();
     const latest = source?.apps?.[0]?.versions?.[0];
     if (typeof latest?.version === 'string' && typeof latest?.downloadURL === 'string') {
-      useUpdates.setState({ latest: { version: latest.version, url: latest.downloadURL } });
+      const build = parseInt(String(latest.buildVersion ?? '0'), 10) || 0;
+      // Ignore the result if the user switched channels while the request was in flight.
+      if (useUpdates.getState().nightly === nightly) {
+        useUpdates.setState({ latest: { version: latest.version, build, url: latest.downloadURL, nightly } });
+      }
     }
     useUpdates.setState({ checkedAt: Date.now() });
   } catch (error) {
@@ -224,7 +251,7 @@ async function offerUpdate() {
   const update = await checkForUpdate();
   if (!update) return;
   askedAt = Date.now();
-  Alert.alert(i18n.t('updates.title'), i18n.t('updates.available', { version: update.version }), [
+  Alert.alert(i18n.t('updates.title'), i18n.t('updates.available', { version: updateLabel(update) }), [
     { text: i18n.t('updates.later'), style: 'cancel' },
     { text: i18n.t('updates.update'), onPress: () => startUpdate(update) },
   ]);
@@ -234,11 +261,13 @@ async function offerUpdate() {
 export async function onAppActive() {
   // Shortcuts and automations start the app in the background: never prompt or switch apps then.
   if (AppState.currentState !== 'active') return;
-  const [shortcutsValue, storeValue] = await Promise.all([
+  const [shortcutsValue, storeValue, nightlyValue] = await Promise.all([
     readKey(SHORTCUTS_KEY).catch(() => null),
     readKey(STORE_KEY).catch(() => null),
+    readKey(NIGHTLY_KEY).catch(() => null),
   ]);
   if (shortcutsValue !== null) useUpdates.setState({ useShortcuts: shortcutsValue === '1' });
+  if (nightlyValue !== null) useUpdates.setState({ nightly: nightlyValue === '1' });
   if (isInstallStore(storeValue)) {
     useUpdates.setState({ store: storeValue });
   } else {

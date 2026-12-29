@@ -377,6 +377,7 @@
     "check": "Check for updates",
     "checking": "Checking...",
     "upToDate": "Up to date",
+    "nightly": "Nightly updates",
     "store": "Store",
     "detectStore": "Detect automatically",
     "storeDetected": "Detected {{store}}",
@@ -387,6 +388,22 @@
     "openStore": "Open {{store}}",
     "noStore": "{{store}} is not installed on this iPhone.",
     "noShortcuts": "The Shortcuts app could not be opened."
+  },
+  "setup": {
+    "title": "Quick setup",
+    "skip": "Skip",
+    "done": "Done",
+    "subtitle": "Configure your sideloading store and import the ready-made iOS Shortcuts in one tap. You can reopen this anytime in Settings > This iPhone > Updates.",
+    "storeSection": "Sideloading store",
+    "storeFooter": "Tap Detect automatically to pick the store installed on this iPhone.",
+    "shortcutsSection": "Recommended shortcuts",
+    "shortcutsFooter": "Each button opens an iCloud link to add the shortcut directly in the Apple Shortcuts app.",
+    "getShortcut": "Get",
+    "shortcutUpdateSub": "Switches VPN and opens the update in your store",
+    "shortcutVpnSub": "Switches back to your usual VPN after updating",
+    "shortcutRefreshSub": "Refreshes your sideloaded apps and resets the timer",
+    "optionsSection": "Automation and reminders",
+    "openFromSettings": "Setup & Shortcuts"
   },
   "playlistPicker": {
     "title": "Add to playlist",

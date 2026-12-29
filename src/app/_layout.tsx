@@ -1,8 +1,8 @@
 import '@/lib/i18n';
-import { DarkTheme, Stack, ThemeProvider, type Theme } from 'expo-router';
+import { DarkTheme, router, Stack, ThemeProvider, type Theme } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ToastHost } from '@/components/Toast';
@@ -12,6 +12,7 @@ import { useAuth } from '@/lib/auth';
 import { startConnect } from '@/lib/connect';
 import { useOffline } from '@/lib/offline';
 import { usePlayer } from '@/lib/player';
+import { useSetup } from '@/lib/setup';
 import { startShortcuts } from '@/lib/shortcuts';
 import { onSigningActive } from '@/lib/signing';
 import { onAppActive } from '@/lib/updates';
@@ -47,6 +48,8 @@ function loadSession() {
 
 export default function RootLayout() {
   const status = useAuth((s) => s.status);
+  const setupPending = useSetup((s) => s.pending);
+  const setupOpened = useRef(false);
 
   useEffect(() => {
     applySavedLanguage().catch(() => undefined);
@@ -73,6 +76,15 @@ export default function RootLayout() {
   useEffect(() => {
     if (status !== 'loading' && status !== 'locked') SplashScreen.hideAsync().catch(() => undefined);
   }, [status]);
+
+  // Fresh sign-in on an iPhone that has never completed setup: open once (never after an app update or in background).
+  useEffect(() => {
+    if (status !== 'signedIn' || !setupPending || setupOpened.current) return;
+    if (AppState.currentState !== 'active') return;
+    setupOpened.current = true;
+    const timer = setTimeout(() => router.push('/setup'), 350);
+    return () => clearTimeout(timer);
+  }, [status, setupPending]);
 
   // Back in the foreground: check the server again (for example back home on Wi-Fi) and pick up songs deleted in the Files app.
   useEffect(() => {
@@ -130,6 +142,10 @@ export default function RootLayout() {
             <Stack.Screen
               name="settings"
               options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
+            />
+            <Stack.Screen
+              name="setup"
+              options={{ presentation: 'modal', contentStyle: { backgroundColor: colors.bg } }}
             />
             <Stack.Screen
               name="wrapped"
