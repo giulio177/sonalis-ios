@@ -108,3 +108,5 @@
 "Skips to the next song." = "Passa al brano successivo.";
 "Goes back to the previous song." = "Torna al brano precedente.";
 "Plays the songs downloaded to this iPhone in random order." = "Riproduce in ordine casuale i brani scaricati su questo iPhone.";
+"Mark Signature Refreshed" = "Segna firma rinnovata";
+"Resets Sonalis's 7-day sideloading signature timer after a background refresh." = "Reimposta a 7 giorni il timer della firma di Sonalis dopo un refresh in background.";

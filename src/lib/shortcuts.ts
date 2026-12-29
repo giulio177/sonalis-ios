@@ -11,6 +11,7 @@ import i18n from './i18n';
 import { offlineToLibrary, supportDir, useOffline, type OfflineTrack } from './offline';
 import { usePlayer, waitForAudioStart, type RepeatMode } from './player';
 import { usePlaylists } from './playlists';
+import { useSigning } from './signing';
 import type { Album, Artist, CatalogTrack, DownloadJob, LibraryTrack } from './types';
 
 /**
@@ -437,6 +438,11 @@ async function handle(request: ShortcutRequest) {
   const native = ShortcutsNative!;
   try {
     native.trace?.(`shortcut JS ${request.action} ${AppState.currentState}`);
+    if (request.action === 'markSignatureRefreshed') {
+      await useSigning.getState().markRefreshed();
+      native.respond(request.id, JSON.stringify({ text: i18n.t('settings.signingRefreshedToast') }), null);
+      return;
+    }
     await sessionLoaded();
     requireAccount();
     const action = ACTIONS[request.action];

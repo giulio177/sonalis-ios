@@ -7,24 +7,80 @@ import { readKey, writeKey } from './keychain';
 import { supportDir } from './offline';
 
 /**
- * App updates through SideStore. The app reads the AltStore source of the latest GitHub release and, when it holds a
- * newer version, offers it once a day. Updating opens `sidestore://install?url=<ipa>`; SideStore installs over this
- * app (same bundle ID), so the session and the downloads stay.
+ * App updates through BariStore, SideStore, or AltStore. The app reads the AltStore source of the latest GitHub
+ * release and, when it holds a newer version, offers it once a day. Updating opens the chosen store's install URL
+ * so it installs over this app (same bundle ID), keeping the session and downloads.
  *
- * SideStore needs LocalDevVPN, and iOS runs one VPN at a time. With "Use shortcuts" on, the app runs the user's
- * shortcut `Sonalis Update` (input: the install link; it connects LocalDevVPN and opens the link), and when the app
- * is opened again it runs `Sonalis VPN` (connects the usual VPN, such as Tailscale) and comes back.
+ * BariStore and SideStore need a loopback VPN (such as Clash Mi or LocalDevVPN), and iOS runs one VPN at a time.
+ * With "Use shortcuts" on, the app runs the user's shortcut `Sonalis Update` (input: the install link; it switches
+ * VPN and opens the link), and when the app is opened again it runs `Sonalis VPN` (connects the usual VPN, such as
+ * Tailscale) and comes back.
  */
 const SOURCE_URL = 'https://github.com/giulio177/sonalis-ios/releases/latest/download/altstore-source.json';
 export const UPDATE_SHORTCUT = 'Sonalis Update';
 export const VPN_SHORTCUT = 'Sonalis VPN';
 const SHORTCUTS_KEY = 'update_shortcuts';
+const STORE_KEY = 'update_store';
 /** The update in progress, so the next launch or foreground restores the VPN. */
 const pendingFile = new File(supportDir, 'update.json');
-/** Time for SideStore to take over before a return to the app counts as "update done or abandoned". */
+/** Time for the store to take over before a return to the app counts as "update done or abandoned". */
 const RESTORE_AFTER_MS = 15000;
 const CHECK_EVERY_MS = 6 * 3600 * 1000;
 const ASK_EVERY_MS = 24 * 3600 * 1000;
+
+export type InstallStore = 'baristore-mini' | 'baristore' | 'sidestore' | 'altstore';
+
+export const INSTALL_STORES: {
+  id: InstallStore;
+  label: string;
+  probe: string;
+  installUrl: (ipaUrl: string) => string;
+}[] = [
+  {
+    id: 'baristore-mini',
+    label: 'BariStore (a-Shell mini)',
+    probe: 'ashellmini://',
+    installUrl: (url) => `ashellmini://baristore%20open%20ipa%20${encodeURIComponent(url)}`,
+  },
+  {
+    id: 'baristore',
+    label: 'BariStore (a-Shell)',
+    probe: 'ashellplus://',
+    installUrl: (url) => `ashellplus://baristore%20open%20ipa%20${encodeURIComponent(url)}`,
+  },
+  {
+    id: 'sidestore',
+    label: 'SideStore',
+    probe: 'sidestore://',
+    installUrl: (url) => `sidestore://install?url=${encodeURIComponent(url)}`,
+  },
+  {
+    id: 'altstore',
+    label: 'AltStore',
+    probe: 'altstore://',
+    installUrl: (url) => `altstore://install?url=${encodeURIComponent(url)}`,
+  },
+];
+
+export function storeInfo(id: InstallStore) {
+  return INSTALL_STORES.find((s) => s.id === id) ?? INSTALL_STORES[0];
+}
+
+function isInstallStore(value: string | null): value is InstallStore {
+  return INSTALL_STORES.some((s) => s.id === value);
+}
+
+/** Checks `LSApplicationQueriesSchemes` via `Linking.canOpenURL` and returns the first installed store, or null. */
+export async function detectInstalledStore(): Promise<InstallStore | null> {
+  for (const store of INSTALL_STORES) {
+    try {
+      if (await Linking.canOpenURL(store.probe)) return store.id;
+    } catch {
+      // Scheme not allowed or unavailable in this build.
+    }
+  }
+  return null;
+}
 
 type Latest = { version: string; url: string };
 
@@ -33,6 +89,11 @@ type UpdateState = {
   latest: Latest | null;
   checking: boolean;
   checkedAt: number;
+  /** Sideloading store opened when installing an update. */
+  store: InstallStore;
+  setStore: (store: InstallStore) => void;
+  /** Probes installed stores and updates `store` when one is found. */
+  detectStore: () => Promise<InstallStore | null>;
   /** Run the user's shortcuts around the update to switch VPN. */
   useShortcuts: boolean;
   setUseShortcuts: (on: boolean) => void;
@@ -43,6 +104,19 @@ export const useUpdates = create<UpdateState>((set) => ({
   latest: null,
   checking: false,
   checkedAt: 0,
+  store: 'baristore-mini',
+  setStore: (store) => {
+    set({ store });
+    writeKey(STORE_KEY, store).catch(() => undefined);
+  },
+  detectStore: async () => {
+    const found = await detectInstalledStore();
+    if (found) {
+      set({ store: found });
+      writeKey(STORE_KEY, found).catch(() => undefined);
+    }
+    return found;
+  },
   useShortcuts: false,
   setUseShortcuts: (on) => {
     set({ useShortcuts: on });
@@ -98,29 +172,34 @@ const shortcutUrl = (name: string, params: Record<string, string>) =>
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join('&')}`;
 
-/** Installs `update` through SideStore, switching VPN through the shortcuts when they are on. */
+/** Installs `update` through the selected store, switching VPN through the shortcuts when they are on. */
 export async function startUpdate(update: Latest) {
-  const install = `sidestore://install?url=${encodeURIComponent(update.url)}`;
-  if (!useUpdates.getState().useShortcuts) {
-    Alert.alert(i18n.t('updates.title'), i18n.t('updates.vpnHint'), [
+  const { store, useShortcuts, current } = useUpdates.getState();
+  const info = storeInfo(store);
+  const install = info.installUrl(update.url);
+  if (!useShortcuts) {
+    Alert.alert(i18n.t('updates.title'), i18n.t('updates.vpnHint', { store: info.label }), [
       { text: i18n.t('common.cancel'), style: 'cancel' },
-      { text: i18n.t('updates.openSideStore'), onPress: () => Linking.openURL(install).catch(() => Alert.alert(i18n.t('updates.noSideStore'))) },
+      {
+        text: i18n.t('updates.openStore', { store: info.label }),
+        onPress: () => Linking.openURL(install).catch(() => Alert.alert(i18n.t('updates.noStore', { store: info.label }))),
+      },
     ]);
     return;
   }
   try {
     if (!supportDir.exists) supportDir.create({ intermediates: true });
-    pendingFile.writeSync(JSON.stringify({ from: useUpdates.getState().current, at: Date.now() }));
+    pendingFile.writeSync(JSON.stringify({ from: current, at: Date.now() }));
   } catch (error) {
     console.warn('[updates] could not save the pending update', error);
   }
-  // No x-success: the shortcut ends by opening SideStore, which must stay in front while it installs.
+  // No x-success: the shortcut ends by opening the store, which must stay in front while it installs.
   await Linking.openURL(shortcutUrl(UPDATE_SHORTCUT, { input: 'text', text: install })).catch(() =>
     Alert.alert(i18n.t('updates.noShortcuts')),
   );
 }
 
-/** After an update (or one abandoned in SideStore): runs the VPN shortcut once and comes back to the app. */
+/** After an update (or one abandoned in the store): runs the VPN shortcut once and comes back to the app. */
 function restoreVpn() {
   let pending: { at?: number } | null = null;
   try {
@@ -155,8 +234,17 @@ async function offerUpdate() {
 export async function onAppActive() {
   // Shortcuts and automations start the app in the background: never prompt or switch apps then.
   if (AppState.currentState !== 'active') return;
-  const value = await readKey(SHORTCUTS_KEY).catch(() => null);
-  if (value !== null) useUpdates.setState({ useShortcuts: value === '1' });
+  const [shortcutsValue, storeValue] = await Promise.all([
+    readKey(SHORTCUTS_KEY).catch(() => null),
+    readKey(STORE_KEY).catch(() => null),
+  ]);
+  if (shortcutsValue !== null) useUpdates.setState({ useShortcuts: shortcutsValue === '1' });
+  if (isInstallStore(storeValue)) {
+    useUpdates.setState({ store: storeValue });
+  } else {
+    const detected = await detectInstalledStore();
+    if (detected) useUpdates.getState().setStore(detected);
+  }
   restoreVpn();
   offerUpdate().catch(() => undefined);
 }

@@ -8,7 +8,13 @@ import { usePreferences } from './preferences';
 import { looksLocal, preferredReachable, type ServerAddress } from './servers';
 import type { User } from './types';
 
-const KEYS = { server: 'server_url', addresses: 'server_addresses', token: 'session_token', user: 'session_user' };
+const KEYS = {
+  server: 'server_url',
+  addresses: 'server_addresses',
+  autoSelect: 'server_auto_select',
+  token: 'session_token',
+  user: 'session_user',
+};
 
 type AuthState = {
   /**
@@ -20,6 +26,8 @@ type AuthState = {
   serverUrl: string;
   /** Every address of the server this iPhone knows (LAN, VPN, domain); home network ones are preferred. */
   addresses: ServerAddress[];
+  /** When true, `pickServer` switches automatically (home network first, else outside). When false, `serverUrl` stays fixed. */
+  autoSelect: boolean;
   token: string | null;
   user: User | null;
   /** The last request could not reach the server: server screens show the offline mode, downloads still play. */
@@ -40,9 +48,13 @@ type AuthState = {
   removeAddress: (url: string) => Promise<void>;
   /** Marks an address as home network (tried first) or outside. */
   setAddressLocal: (url: string, local: boolean) => Promise<void>;
+  /** Enables or disables automatic server address switching. */
+  setAutoSelect: (on: boolean) => Promise<void>;
+  /** Switches to `url` manually and disables automatic switching until re-enabled. */
+  selectAddress: (url: string) => Promise<void>;
   /**
    * Switches to the most preferred address that answers (home network first, so a stuck VPN is bypassed at home).
-   * Resolves true when the address in use changed. Needs two addresses or more.
+   * Resolves true when the address in use changed. Needs two addresses or more and `autoSelect` enabled.
    */
   pickServer: () => Promise<boolean>;
   logout: () => Promise<void>;
@@ -110,18 +122,20 @@ export const useAuth = create<AuthState>((set, get) => ({
   status: 'loading',
   serverUrl: '',
   addresses: [],
+  autoSelect: true,
   token: null,
   user: null,
   unreachable: false,
 
   load: async () => {
-    let serverUrl: string | null, token: string | null, userJson: string | null, addressesJson: string | null;
+    let serverUrl: string | null, token: string | null, userJson: string | null, addressesJson: string | null, autoRaw: string | null;
     try {
-      [serverUrl, token, userJson, addressesJson] = await Promise.all([
+      [serverUrl, token, userJson, addressesJson, autoRaw] = await Promise.all([
         readKey(KEYS.server),
         readKey(KEYS.token),
         readKey(KEYS.user),
         readKey(KEYS.addresses),
+        readKey(KEYS.autoSelect),
       ]);
     } catch (error) {
       // A refused read is not a missing session: never show the sign-in screen for it.
@@ -130,8 +144,9 @@ export const useAuth = create<AuthState>((set, get) => ({
       return;
     }
     const addresses = parseAddresses(addressesJson, serverUrl ?? '');
+    const autoSelect = autoRaw !== '0';
     if (!serverUrl || !token) {
-      set({ status: 'signedOut', serverUrl: serverUrl ?? '', addresses });
+      set({ status: 'signedOut', serverUrl: serverUrl ?? '', addresses, autoSelect });
       return;
     }
     let user: User | null = null;
@@ -142,7 +157,7 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
     // Open the app at once with the saved session (downloads work without the server),
     // then confirm it in the background.
-    set({ status: 'signedIn', serverUrl, token, user, addresses });
+    set({ status: 'signedIn', serverUrl, token, user, addresses, autoSelect });
     // Sessions saved by older builds are readable only while unlocked: save them again with the new accessibility.
     writeKey(KEYS.server, serverUrl).catch(() => undefined);
     writeKey(KEYS.token, token).catch(() => undefined);
@@ -241,9 +256,28 @@ export const useAuth = create<AuthState>((set, get) => ({
     await get().pickServer();
   },
 
+  setAutoSelect: async (on) => {
+    set({ autoSelect: on });
+    await writeKey(KEYS.autoSelect, on ? '1' : '0').catch(() => undefined);
+    if (on) {
+      lastPick = 0;
+      await get().pickServer();
+    }
+  },
+
+  selectAddress: async (url) => {
+    if (!get().addresses.some((a) => a.url === url)) return;
+    set({ serverUrl: url, autoSelect: false });
+    await Promise.all([
+      writeKey(KEYS.server, url).catch(() => undefined),
+      writeKey(KEYS.autoSelect, '0').catch(() => undefined),
+    ]);
+    await get().verify(4000);
+  },
+
   pickServer: () => {
-    const { addresses, token, status } = get();
-    if (addresses.length < 2 || !token || status !== 'signedIn') return Promise.resolve(false);
+    const { addresses, token, status, autoSelect } = get();
+    if (!autoSelect || addresses.length < 2 || !token || status !== 'signedIn') return Promise.resolve(false);
     picking ??= (async () => {
       lastPick = Date.now();
       try {

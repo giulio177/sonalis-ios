@@ -443,6 +443,19 @@ struct OpenAlbumIntent: OpenIntent {
   }
 }
 
+/// Resets the 7-day sideloading signature timer from a background refresh automation (e.g. BariStore refresh).
+@available(iOS 26.0, *)
+struct MarkSignatureRefreshedIntent: AppIntent {
+  static let title: LocalizedStringResource = "Mark Signature Refreshed"
+  static let description = IntentDescription("Resets Sonalis's 7-day sideloading signature timer after a background refresh.")
+  static let supportedModes: IntentModes = .background
+
+  func perform() async throws -> some IntentResult & ProvidesDialog {
+    let text = try await Bridge.say("markSignatureRefreshed", from: self)
+    return .result(dialog: "\(text)")
+  }
+}
+
 // MARK: - Siri
 
 /// Phrases Siri knows without setup. Every phrase names the app (required for apps without the Siri entitlement,

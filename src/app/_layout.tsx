@@ -13,6 +13,7 @@ import { startConnect } from '@/lib/connect';
 import { useOffline } from '@/lib/offline';
 import { usePlayer } from '@/lib/player';
 import { startShortcuts } from '@/lib/shortcuts';
+import { onSigningActive } from '@/lib/signing';
 import { onAppActive } from '@/lib/updates';
 import { useLoudness } from '@/lib/loudness';
 import { colors } from '@/lib/theme';
@@ -62,6 +63,7 @@ export default function RootLayout() {
     }
     loadSession();
     onAppActive().catch(() => undefined);
+    onSigningActive().catch(() => undefined);
     useLoudness.getState().load();
     // Never leave the splash screen up, whatever happens during startup.
     const timer = setTimeout(() => SplashScreen.hideAsync().catch(() => undefined), 5000);
@@ -78,6 +80,7 @@ export default function RootLayout() {
       if (state !== 'active') return;
       useOffline.getState().refresh();
       onAppActive().catch(() => undefined);
+      onSigningActive().catch(() => undefined);
       // Started while the iPhone was locked after a reboot: the keychain is readable now.
       if (useAuth.getState().status === 'locked') loadSession();
       if (useAuth.getState().status === 'signedIn') useAuth.getState().verify();
@@ -140,6 +143,7 @@ export default function RootLayout() {
           <Stack.Protected guard={status === 'signedOut'}>
             <Stack.Screen name="login" options={{ animation: 'fade' }} />
           </Stack.Protected>
+          <Stack.Screen name="refreshed" options={{ animation: 'none' }} />
         </Stack>
         <ToastHost />
       </GestureHandlerRootView>

@@ -19,9 +19,9 @@ import { savedLanguage, setLanguage, type LanguageChoice } from '@/lib/language'
 import { useOffline } from '@/lib/offline';
 import { usePlayer } from '@/lib/player';
 import { usePreferences, type PreferenceChange } from '@/lib/preferences';
-import { daysLeft, signatureExpiry } from '@/lib/signing';
+import { daysLeft, effectiveExpiry, useSigning } from '@/lib/signing';
 import { ACCENT_PRESETS, colors, resolveAccent, useAccent } from '@/lib/theme';
-import { availableUpdate, checkForUpdate, startUpdate, UPDATE_SHORTCUT, useUpdates, VPN_SHORTCUT } from '@/lib/updates';
+import { availableUpdate, checkForUpdate, INSTALL_STORES, startUpdate, storeInfo, UPDATE_SHORTCUT, useUpdates, VPN_SHORTCUT } from '@/lib/updates';
 import { useApi } from '@/lib/useApi';
 
 type ServerSettings = {
@@ -325,8 +325,10 @@ function errorText(e: unknown, t: TFunction) {
 
 function ServerSection() {
   const { t } = useTranslation();
+  const { accent } = useAccent();
   const serverUrl = useAuth((s) => s.serverUrl);
   const addresses = useAuth((s) => s.addresses);
+  const autoSelect = useAuth((s) => s.autoSelect);
   const unreachable = useAuth((s) => s.unreachable);
   const [busy, setBusy] = useState(false);
 
@@ -374,6 +376,16 @@ function ServerSection() {
     );
 
   const menuFor = (url: string, local: boolean): MenuItem[] => [
+    ...(url !== serverUrl || autoSelect
+      ? [
+          {
+            id: 'use',
+            title: t('settings.serverUseThis'),
+            systemImage: 'checkmark.circle',
+            run: () => run(() => useAuth.getState().selectAddress(url)),
+          },
+        ]
+      : []),
     {
       id: 'kind',
       title: local ? t('settings.serverMarkOutside') : t('settings.serverMarkHome'),
@@ -395,11 +407,16 @@ function ServerSection() {
   ];
 
   return (
-    <Section title={t('settings.server')} footer={t('settings.serverFooter')}>
+    <Section title={t('settings.server')} footer={t(autoSelect ? 'settings.serverFooter' : 'settings.serverManualFooter')}>
+      {addresses.length > 1 ? (
+        <Row label={t('settings.serverAuto')}>
+          <Switch value={autoSelect} trackColor={{ true: accent }} onValueChange={(on) => run(() => useAuth.getState().setAutoSelect(on))} />
+        </Row>
+      ) : null}
       {addresses.map((address) => (
         <Menu key={address.url} items={menuFor(address.url, address.local)} cancelLabel={t('common.cancel')} accessibilityLabel={address.url}>
           <Row label={address.url} value={address.local ? t('settings.serverHome') : t('settings.serverOutside')}>
-            {address.url === serverUrl ? <Symbol name="checkmark" fallback="checkmark" size={14} color={colors.textSecondary} /> : null}
+            {address.url === serverUrl ? <Symbol name="checkmark" fallback="checkmark" size={14} color={accent} /> : null}
           </Row>
         </Menu>
       ))}
@@ -779,15 +796,36 @@ function AliasSection() {
 /** Days until the sideloading signature (free Apple ID, 7 days) expires; hidden in unsigned builds. */
 function SigningSection() {
   const { t, i18n } = useTranslation();
-  const [expiry] = useState(signatureExpiry);
+  const { accent } = useAccent();
+  const bundleExpiry = useSigning((s) => s.bundleExpiry);
+  const refreshedUntil = useSigning((s) => s.refreshedUntil);
+  const remind = useSigning((s) => s.remind);
+  const setRemind = useSigning((s) => s.setRemind);
+  const markRefreshed = useSigning((s) => s.markRefreshed);
+  useEffect(() => {
+    useSigning.getState().load().catch(() => undefined);
+  }, []);
+  const expiry = effectiveExpiry(bundleExpiry, refreshedUntil);
   if (!expiry) return null;
   const days = daysLeft(expiry);
   const date = expiry.toLocaleString(i18n.language, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const value = days < 0 ? t('settings.signingExpired') : days === 0 ? t('settings.signingToday') : t('settings.signingDays', { count: days });
   return (
     <Section title={t('settings.signing')} footer={t('settings.signingFooter')}>
-      <Row label={t('settings.signingExpires')} value={value} danger={days < 2} />
-      <Row label={t('settings.signingDate')} value={date} last />
+      <Row label={t('settings.signingExpires')} value={value} danger={days < 3} />
+      <Row label={t('settings.signingDate')} value={date} />
+      <Row label={t('settings.signingRemind')}>
+        <Switch value={remind} trackColor={{ true: accent }} onValueChange={setRemind} />
+      </Row>
+      <Pressable
+        onPress={() => {
+          markRefreshed();
+          toast(t('settings.signingRefreshedToast'));
+        }}
+        style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      >
+        <Text style={[styles.rowLabel, styles.rowLabelFill, { color: accent }]}>{t('settings.signingRefreshedAction')}</Text>
+      </Pressable>
     </Section>
   );
 }
@@ -795,19 +833,47 @@ function SigningSection() {
 function UpdatesSection() {
   const { t } = useTranslation();
   const { accent: accentColor } = useAccent();
-  const { current, latest, checking, useShortcuts, setUseShortcuts } = useUpdates();
+  const { current, latest, checking, store, setStore, detectStore, useShortcuts, setUseShortcuts } = useUpdates();
+  const [detecting, setDetecting] = useState(false);
   useEffect(() => {
     checkForUpdate().catch(() => undefined);
   }, []);
   const update = latest ? availableUpdate() : null;
+  const currentStore = storeInfo(store);
+  const storeItems: MenuItem[] = INSTALL_STORES.map((item) => ({
+    id: item.id,
+    title: item.label,
+    systemImage: item.id === store ? 'checkmark' : undefined,
+    run: () => setStore(item.id),
+  }));
+  const detect = async () => {
+    setDetecting(true);
+    try {
+      const found = await detectStore();
+      toast(found ? t('updates.storeDetected', { store: storeInfo(found).label }) : t('updates.storeNotFound'));
+    } finally {
+      setDetecting(false);
+    }
+  };
   return (
-    <Section title={t('updates.section')} footer={t('updates.footer', { update: UPDATE_SHORTCUT, vpn: VPN_SHORTCUT })}>
+    <Section title={t('updates.section')} footer={t('updates.footer', { store: currentStore.label, update: UPDATE_SHORTCUT, vpn: VPN_SHORTCUT })}>
       <Row label={t('updates.installed')} value={current} />
       {update ? (
         <Row label={t('updates.updateTo', { version: update.version })} onPress={() => startUpdate(update)} />
       ) : (
         <Row label={checking ? t('updates.checking') : t('updates.check')} value={latest ? t('updates.upToDate') : undefined} onPress={checking ? undefined : () => checkForUpdate(true)} />
       )}
+      <Menu items={storeItems} cancelLabel={t('common.cancel')} title={t('updates.store')}>
+        <View pointerEvents="none">
+          <Row label={t('updates.store')} value={currentStore.label}>
+            <Symbol name="chevron.up.chevron.down" fallback="chevron-expand" size={13} color={colors.textTertiary} />
+          </Row>
+        </View>
+      </Menu>
+      <Pressable onPress={detecting ? undefined : detect} style={({ pressed }) => [styles.row, styles.rowBorder, pressed && styles.pressed]}>
+        <Text style={[styles.rowLabel, styles.rowLabelFill, { color: accentColor }]}>{t('updates.detectStore')}</Text>
+        {detecting ? <ActivityIndicator size="small" color={colors.textSecondary} /> : null}
+      </Pressable>
       <Row label={t('updates.useShortcuts')} last>
         <Switch value={useShortcuts} trackColor={{ true: accentColor }} onValueChange={setUseShortcuts} />
       </Row>

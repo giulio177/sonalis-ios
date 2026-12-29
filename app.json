@@ -18,7 +18,13 @@
         "NSLocalNetworkUsageDescription": "Sonalis connects to your Sonalis server on your home network.",
         "ITSAppUsesNonExemptEncryption": false,
         "UIFileSharingEnabled": true,
-        "LSSupportsOpeningDocumentsInPlace": true
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "LSApplicationQueriesSchemes": [
+          "ashellmini",
+          "ashellplus",
+          "sidestore",
+          "altstore"
+        ]
       }
     },
     "plugins": [

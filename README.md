@@ -27,7 +27,7 @@
   <img src="docs/screenshots/hero.png" alt="Sonalis for iOS — Home, Search, Player with lyrics, and Offline Downloads" width="100%" />
 </p>
 
-Built for iPhone and distributed via [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID (no Apple Developer account required; not on the App Store).
+Built for iPhone and distributed via [BariStore](https://github.com/barismd/BariStore) (recommended), [SideStore](https://sidestore.io), or [AltStore](https://altstore.io) with a free Apple ID (no Apple Developer account required; not on the App Store).
 
 ## Overview
 
@@ -70,12 +70,12 @@ Built for iPhone and distributed via [SideStore](https://sidestore.io) or [AltSt
 | Device | iPhone only (no iPad or Android build). |
 | iOS | **iOS 26 or later** for the full experience (tab bar mini player, Siri, Shortcuts, Control Center, Action button, Spotlight). The IPA targets iOS 16.4 minimum, so older versions install without those features. |
 | Sonalis server | `v0.1.0` or later (`v0.5.x` recommended for all features). |
-| Sideloading | [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID. |
+| Sideloading | [BariStore](https://github.com/barismd/BariStore) (recommended), [SideStore](https://sidestore.io), or [AltStore](https://altstore.io) with a free Apple ID. |
 
 ## Install
 
-1. Install [SideStore](https://sidestore.io) (recommended: refreshes on-device over Wi-Fi) or [AltStore](https://altstore.io) on your iPhone.
-2. Add this source URL in SideStore or AltStore:
+1. Install [BariStore](https://github.com/barismd/BariStore) (recommended: runs on-device in a-Shell / a-Shell mini with fast refresh and Shortcuts automation), [SideStore](https://sidestore.io), or [AltStore](https://altstore.io) on your iPhone.
+2. Add this source URL in BariStore, SideStore, or AltStore:
 
    ```
    https://github.com/giulio177/sonalis-ios/releases/latest/download/altstore-source.json
@@ -83,10 +83,10 @@ Built for iPhone and distributed via [SideStore](https://sidestore.io) or [AltSt
 
 3. Install **Sonalis** from the source.
    - Choose **Keep App Extensions** when prompted to enable Control Center buttons (uses one extra App ID), or skip it to save an App ID.
-   - Alternatively, download `Sonalis.ipa` from the [latest release](https://github.com/giulio177/sonalis-ios/releases/latest) and open it in SideStore or AltStore.
+   - Alternatively, download `Sonalis.ipa` from the [latest release](https://github.com/giulio177/sonalis-ios/releases/latest) and open it in BariStore, SideStore, or AltStore.
 4. Open Sonalis and enter your server address (for example `192.168.1.10:8000`; an `http://` address without a port tries `:8000` automatically).
 
-With a free Apple ID, sideloaded apps expire after 7 days. SideStore and AltStore refresh them in the background, and **Settings > This iPhone > Signature** shows the days remaining.
+With a free Apple ID, sideloaded apps expire after 7 days. BariStore, SideStore, and AltStore refresh them before expiry, and **Settings > This iPhone > Signature** tracks the days remaining (with an optional in-app reminder under 3 days).
 
 ## Network
 
@@ -119,6 +119,7 @@ Requires iOS 26 or later.
 | Request Song, Server Downloads | Requests a song from the catalog or checks active server downloads. |
 | Download Current Song, Download Album, Download Playlist | Saves songs to this iPhone for offline listening. |
 | What's Playing | Reports the current song, playback state, and active device. |
+| Mark Signature Refreshed | Resets the 7-day sideloading signature timer in the background (for refresh automations). |
 
 - Actions run in the background, even when the app is closed or the iPhone is locked (for example from Bluetooth automations).
 - Playlists and albums are indexed in Spotlight; tapping a result opens the page and starts playback.
@@ -137,12 +138,12 @@ npx expo lint           # lint
 Because the app includes native Swift modules, Expo Go is not supported:
 
 1. Download `Sonalis-dev.ipa` from a `main` run of the **iOS build** workflow (or trigger the workflow manually with `development`).
-2. Install `Sonalis-dev.ipa` with SideStore or AltStore.
+2. Install `Sonalis-dev.ipa` with BariStore, SideStore, or AltStore.
 3. Run `npx expo start` and connect from the app for live JavaScript reloads.
 
 ## Builds and releases
 
-`.github/workflows/ios.yml` runs TypeScript and lint checks, then builds unsigned `.ipa` archives on a macOS runner; SideStore and AltStore sign them on install.
+`.github/workflows/ios.yml` runs TypeScript and lint checks, then builds unsigned `.ipa` archives on a macOS runner; BariStore, SideStore, and AltStore sign them on install.
 
 | Trigger | Result |
 | --- | --- |
